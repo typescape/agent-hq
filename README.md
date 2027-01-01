@@ -230,7 +230,6 @@ The names in this repo are placeholders. Replace them before you run anything.
 | `your-org/product-api`, `your-org/product-web`, `your-org/product-app` | [`tools/repo-setup/repos.txt`](tools/repo-setup/repos.txt), and examples in the docs and tests | The product repos roles work in |
 | `hq-agent`, `hq-dev-agent` | [`tools/lead/routes.json`](tools/lead/routes.json) and [`tools/setup`](tools/setup) | The two GitHub accounts the roles act as |
 | `your-org/agent-hq-evidence` | [`tools/evidence/evidence.json`](tools/evidence/evidence.json) | The repo that keeps review and final eval pictures |
-| `your-org/mobius` | [`tools/herdr-panel/mobius.json`](tools/herdr-panel/mobius.json) | Your copy of the chat view for Herdr |
 | `founder-one`, `founder-two` | [`tools/linear-mirror/mirror.json`](tools/linear-mirror/mirror.json) | The founders' Linear usernames |
 | `@your-org/founders` | [`.github/CODEOWNERS`](.github/CODEOWNERS) | Who reviews every change here |
 

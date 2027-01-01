@@ -1,6 +1,6 @@
 """Installs Mobius, the chat view the company uses in the Herdr app, and fits the company panel into its layout.
 
-Mobius (https://github.com/your-org/mobius) shows each agent's tab as a
+Mobius (https://github.com/typescape/mobius) shows each agent's tab as a
 conversation with a reply box. It is the company's own flavour of Flockbook
 (https://github.com/minchenlee/flockbook, MIT), someone else's program, and
 it comes in two parts, both named in herdr-panel/mobius.json.

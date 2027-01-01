@@ -121,7 +121,7 @@ The product is in beta with a small set of users, and the founders talk to them 
 ## This repo and the product repos
 
 - This repo holds definitions and the tools that power the company. Don't add entries, logs, plans or notes to it.
-- Every change to it goes through a pull request, from a branch, and a founder reviews it before it is merged. Nobody pushes to `main`, and nobody merges their own pull request. The same holds for [Mobius](https://github.com/your-org/mobius), the company's chat view.
+- Every change to it goes through a pull request, from a branch, and a founder reviews it before it is merged. Nobody pushes to `main`, and nobody merges their own pull request. The same holds for [Mobius](https://github.com/typescape/mobius), the company's chat view.
 - Run `tools/check` before you push. CI runs the same command on every pull request, and a pull request with a failing check isn't ready.
 - Roles work in the product repos listed in [`tools/repo-setup/repos.txt`](tools/repo-setup/repos.txt): product-api, product-web and product-app to start with, as placeholders to replace with your own. Other repos are out of scope until a founder adds them there.
 - Each product repo keeps its own rules. When you work in one, follow its `CLAUDE.md` or `GEMINI.md`.

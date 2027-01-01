@@ -4,7 +4,7 @@ What turns [the Herdr app](https://herdr.dev)'s window into a view of the compan
 
 It is two things put together:
 
-- **Mobius**, for the chat. Mobius is the company's own chat view for Herdr. It shows each agent's tab as a conversation with a reply box. It lives in its own repository, and `tools/setup` installs it at one exact commit. The address in [`mobius.json`](mobius.json), `your-org/mobius`, is a placeholder: point it at your own copy of Mobius, or setup leaves the chat view out and says so. [Where Mobius comes from](#where-mobius-comes-from) says what it is built on.
+- **Mobius**, for the chat. Mobius is the company's own chat view for Herdr. It shows each agent's tab as a conversation with a reply box. It lives in its own repository, and `tools/setup` installs it at one exact commit. [`mobius.json`](mobius.json) names the public [typescape/mobius](https://github.com/typescape/mobius). To run your own fork, point it at your copy and its commit. [Where Mobius comes from](#where-mobius-comes-from) says what it is built on.
 - **The company panel**, which is ours. It shows what waits on a founder, each brief with its roles, and what has gone wrong. Herdr calls a plugin like this a mod.
 
 The company's layout is Mobius's layout with the company panel added as a column on the right.

@@ -1,5 +1,5 @@
 {
-  "repository": "https://github.com/your-org/mobius.git",
+  "repository": "https://github.com/typescape/mobius.git",
   "commit": "4d6ecd261641008817ae605df8f6432d33ca03a0",
   "mod": "herdr-app/mods/flockbook",
   "base": {
