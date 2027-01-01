@@ -1,0 +1,23 @@
+{
+  "repository": "https://github.com/your-org/mobius.git",
+  "commit": "4d6ecd261641008817ae605df8f6432d33ca03a0",
+  "mod": "herdr-app/mods/flockbook",
+  "base": {
+    "version": "0.17.0",
+    "release": "https://github.com/minchenlee/flockbook/releases/download/v0.17.0",
+    "sha256": {
+      "install.sh": "1e6041608d7400997f59e3aefcaec60bef2c4edf659c543c9f4141e8b44c6da1",
+      "SHA256SUMS": "d3a8ae57dd01ebdb708fe2cbb68cb724532f06f47d7736bb3686b3c6498b6d35"
+    },
+    "helpers": {
+      "flockbook-modfeed-universal-apple-darwin": "c3c9c62a5d20d6212c6f0a20989261b834eb78df854715f71798beb1c6d010b1",
+      "flockbook-modfeed-x86_64-unknown-linux-musl": "48a7aca80bd298b95f73deea931699d96ea21b9c922cc31727c44ef53c96d90c",
+      "flockbook-modfeed-aarch64-unknown-linux-musl": "e16ec57e2f788ce0fb6dcebe3476fd3f7a5abc9bf7526bcc51b4abba3f8affd4"
+    }
+  },
+  "base_layout": "flockbook",
+  "our_layout": "agent-hq",
+  "settings": {
+    "check_updates": false
+  }
+}

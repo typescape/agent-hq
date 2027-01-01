@@ -1,0 +1,12 @@
+{
+  "id": "company",
+  "type": "column",
+  "size": {"px": 340},
+  "min": 44,
+  "max": 560,
+  "background": "chrome",
+  "divider": {"width": 1, "color": "border"},
+  "children": [
+    {"id": "company-panel", "type": "block", "content": {"mod": "agent-hq"}}
+  ]
+}

@@ -1,0 +1,16 @@
+{
+  "repo": "your-org/agent-hq-evidence",
+  "branch": "main",
+  "kinds": [
+    ".png",
+    ".jpg",
+    ".jpeg",
+    ".gif",
+    ".webp"
+  ],
+  "largest_file_mb": 8,
+  "who": [
+    "builder",
+    "build-reviewer"
+  ]
+}

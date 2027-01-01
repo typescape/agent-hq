@@ -1,0 +1,43 @@
+{
+  "team": {
+    "name": "Agents",
+    "key": "AGT",
+    "description": "Work the Agent HQ roles do. Issues arrive from GitHub; each status is a stage in the brief and build workflows."
+  },
+  "default_status": "Inbox",
+  "statuses": [
+    {"name": "Inbox", "type": "backlog", "color": "#bec2c8",
+     "description": "Arrived from GitHub and not placed in a stage yet."},
+    {"name": "Brief", "type": "backlog", "color": "#95a2b3",
+     "description": "A brief the feature owner wrote. Waits for the product owner. Label: agent-brief."},
+    {"name": "Queued", "type": "unstarted", "color": "#e2e2e2",
+     "description": "Accepted by the product owner and ranked. The order in this status is the priority order. Label: agent-task."},
+    {"name": "Ready to clear", "type": "unstarted", "color": "#f2994a",
+     "description": "The product owner proposes building this next. Waits for a founder to clear it. Label: agent-task-up-next."},
+    {"name": "Plan", "type": "started", "color": "#f2c94c",
+     "description": "Cleared. The planner plans and the plan reviewer reviews. Labels: agent-task-approved, agent-plan-ready."},
+    {"name": "Build", "type": "started", "color": "#4cb782",
+     "description": "The plan is locked and the builder is working. Label: agent-build-ready."},
+    {"name": "In Review", "type": "started", "color": "#26b5ce",
+     "description": "A pull request is open with the build reviewer. Labels: agent-pr-ready, agent-pr-changes-requested."},
+    {"name": "Agent Approved", "type": "started", "color": "#f2994a",
+     "description": "Both build reviewers signed off the pull request. Waits for a founder to approve the merge. Label: agent-pr-signed-off."},
+    {"name": "Human Approved", "type": "started", "color": "#0f783c",
+     "description": "A founder approved. The builder merges. Label: agent-pr-approved."},
+    {"name": "Shipped", "type": "completed", "color": "#5e6ad2",
+     "description": "Merged."},
+    {"name": "Rejected", "type": "canceled", "color": "#95a2b3",
+     "description": "The product owner or a founder turned it down. The reason is in the rejected-ideas store."}
+  ],
+  "archive_if_empty": ["Backlog", "Todo", "In Progress", "In Review", "Done", "Canceled"],
+  "views": [
+    {"name": "Needs a founder", "statuses": ["Ready to clear", "Agent Approved"],
+     "description": "Everything waiting on a founder's decision: briefs to clear and pull requests to approve."},
+    {"name": "Queue", "statuses": ["Queued", "Ready to clear"],
+     "description": "What gets built next, in priority order. The product owner proposes the order and a founder corrects it."},
+    {"name": "In flight", "statuses": ["Plan", "Build", "In Review", "Agent Approved", "Human Approved"],
+     "description": "Work that is cleared and not yet shipped."},
+    {"name": "Briefs", "statuses": ["Inbox", "Brief"],
+     "description": "New arrivals and briefs the product owner has not ruled on."}
+  ]
+}

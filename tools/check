@@ -1,0 +1,106 @@
+#!/usr/bin/env python3
+"""Runs every check this repo has, the same way on a machine and in CI.
+
+  tools/check            run them all
+  tools/check --quick    leave out the tests, which take the longest
+
+It stops with exit code 1 if any check fails, after running all of them.
+
+| Check | What it catches |
+| --- | --- |
+| Settings | A JSON file that doesn't parse |
+| Programs | A Python file with a syntax error, and a panel file Node can't parse |
+| Links | A link in a Markdown file to a file that isn't there |
+| Tests | Every test_*.py under tools/, with a leaked process or file counted as a failure |
+"""
+import json
+import pathlib
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+
+ROOT = pathlib.Path(__file__).resolve().parent.parent
+SKIP = {".git", "__pycache__", "node_modules"}
+
+
+def files(*kinds):
+    """List the repo's files of some kinds, leaving out what git and Python keep for themselves."""
+    return sorted(path for path in ROOT.rglob("*") if path.is_file() and path.suffix in kinds and not SKIP & set(path.relative_to(ROOT).parts))
+
+
+def programs():
+    """List every Python file: those named .py, and tools that start with a Python line and have no ending."""
+    bare = [path for path in sorted((ROOT / "tools").rglob("*")) if path.is_file() and not path.suffix and not SKIP & set(path.parts)
+            and path.read_bytes()[:64].startswith(b"#!/usr/bin/env python3")]
+    return files(".py") + bare
+
+
+def check_settings():
+    problems = []
+    for path in files(".json"):
+        try:
+            json.loads(path.read_text())
+        except ValueError as error:
+            problems.append(f"{path.relative_to(ROOT)}: {error}")
+    return problems
+
+
+def check_programs():
+    problems = []
+    for path in programs():
+        try:
+            compile(path.read_text(), str(path), "exec")
+        except SyntaxError as error:
+            problems.append(f"{path.relative_to(ROOT)}:{error.lineno}: {error.msg}")
+    node = shutil.which("node")
+    for path in files(".js"):
+        if not node:
+            print(f"  skipped {path.relative_to(ROOT)}: this machine has no node to parse it with")
+            continue
+        with tempfile.TemporaryDirectory() as folder:
+            copy = pathlib.Path(folder) / "module.mjs"
+            copy.write_text(path.read_text())
+            done = subprocess.run([node, "--check", str(copy)], capture_output=True, text=True)
+        if done.returncode != 0:
+            problems.append(f"{path.relative_to(ROOT)}: {(done.stderr or done.stdout).strip().splitlines()[-1]}")
+    return problems
+
+
+def check_links():
+    problems = []
+    for path in files(".md"):
+        for found in re.finditer(r"\]\(([^)#\s]+)(#[^)]*)?\)", path.read_text()):
+            target = found.group(1)
+            if not re.match(r"[a-z]+:", target) and not (path.parent / target).exists():
+                problems.append(f"{path.relative_to(ROOT)}: links to {target}, which isn't there")
+    return problems
+
+
+def check_tests():
+    tests = [str(path.relative_to(ROOT)) for path in files(".py") if path.name.startswith("test_")]
+    done = subprocess.run([sys.executable, "-W", "error::ResourceWarning", "-m", "unittest", "-q", *tests], cwd=ROOT, capture_output=True, text=True)
+    said = (done.stderr or done.stdout).strip().splitlines()
+    print(f"  {next((line for line in reversed(said) if line.startswith('Ran ')), 'no tests ran')} from {len(tests)} files")
+    return [] if done.returncode == 0 else ["\n".join(said[-60:])]
+
+
+def main():
+    checks = [("Settings", check_settings), ("Programs", check_programs), ("Links", check_links)]
+    if "--quick" not in sys.argv[1:]:
+        checks.append(("Tests", check_tests))
+    failed = 0
+    for name, check in checks:
+        print(f"{name}")
+        problems = check()
+        for problem in problems:
+            print(f"  problem  {problem}")
+        print("  ok" if not problems else f"  {len(problems)} problem{'s' if len(problems) != 1 else ''}")
+        failed += bool(problems)
+    print("\nEvery check passed." if not failed else f"\n{failed} of {len(checks)} checks failed.")
+    return 1 if failed else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -1,0 +1,18 @@
+{
+  "team": "AGT",
+  "tag": "agent-intake",
+  "shape": "agent-shape",
+  "colors": {
+    "agent-intake": "#f2994a",
+    "agent-shape": "#5e6ad2",
+    "agent-rejection-proposed": "#eb5757"
+  },
+  "says": {
+    "agent-intake": "A rough capture for the agents to look at. The product owner groups tagged captures into pieces of work.",
+    "agent-shape": "A piece of work the product owner put together. A feature owner shapes it into a brief.",
+    "agent-rejection-proposed": "A role proposes that this isn't taken on, and says why in a comment. A founder rejects it or keeps it."
+  },
+  "rejection": "agent-rejection-proposed",
+  "proposal_starts": "Proposed for rejection:",
+  "brief_starts": "The brief is written:"
+}

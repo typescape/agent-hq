@@ -1,0 +1,427 @@
+#!/usr/bin/env python3
+"""Set a machine up to run Agent HQ: install its programs and save each account's sign-ins.
+
+  tools/setup           install what the machine lacks, ask for whatever else is missing, check it, and save it
+  tools/setup --check   ask for nothing and change nothing; report what is missing
+
+It assumes nothing is on the machine but Python and git, which it needed to
+get this far. Every other program the lead and the roles run is installed
+when it is missing, after one question that names them all: Homebrew on a Mac
+that lacks it, then git, gh, Claude Code, Antigravity's agy and ffmpeg. It installs the Herdr
+app if the machine lacks it, after asking, or herdr-core alone on a machine with
+no desktop, and starts the core. It answers Claude's question about trusting
+the folder runs live in, once, after asking. Then it asks for whatever
+the two agent accounts are missing under ~/.agent-hq/accounts: a GitHub token
+each, and a Linear key for the one that keeps Linear up to date. Each is typed
+or pasted with the input hidden, checked against GitHub or Linear, and saved in
+a file only its owner can read. It never prints a token and writes nothing to
+this repo. It is safe to run again: a file that is already there is checked,
+not replaced.
+Exit: 0 the machine is ready, 1 something is missing.
+"""
+import getpass
+import json
+import os
+import pathlib
+import subprocess
+import sys
+
+HERE = pathlib.Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE / "lib"))
+sys.path.insert(0, str(HERE / "lead"))
+sys.path.insert(0, str(HERE / "evidence"))
+from github import checks_reach, reach, storing, threads_reach, whose_token  # noqa: E402
+import browser  # noqa: E402
+import mobius  # noqa: E402
+import animate  # noqa: E402
+import herdr  # noqa: E402
+import lead  # noqa: E402
+import linear  # noqa: E402
+import provision  # noqa: E402
+
+STATE = pathlib.Path(os.environ.get("AGENT_HQ_STATE", pathlib.Path.home() / ".agent-hq"))
+ROUTES = json.loads((HERE / "lead" / "routes.json").read_text())
+REPOS = [line.strip() for line in (HERE / "repo-setup" / "repos.txt").read_text().splitlines()
+         if line.strip() and not line.startswith("#")]
+NEEDS = [
+    {"program": "git", "what": "git", "brew": ["git"], "apt": ["git"], "from": "https://git-scm.com/downloads"},
+    {"program": "gh", "what": "gh, GitHub's command", "brew": ["gh"], "from": "https://cli.github.com",
+     "then": "sign in with: gh auth login", "signed_in": ["gh", "auth", "status"]},
+    {"program": "claude", "what": "Claude Code", "brew": ["--cask", "claude-code"], "script": "https://claude.ai/install.sh",
+     "from": "https://code.claude.com/docs/en/setup", "then": "run claude once and sign in with the Claude plan"},
+    {"program": "agy", "what": "Antigravity's agy", "brew": ["--cask", "antigravity-cli"], "script": "https://antigravity.google/cli/install.sh",
+     "from": "https://antigravity.google/download", "then": "run agy once and sign in with the Google plan",
+     "signed_in": ["agy", "login", "--status"]},
+    {"program": "ffmpeg", "what": "ffmpeg", "brew": ["ffmpeg"], "apt": ["ffmpeg"], "from": "https://ffmpeg.org/download.html",
+     "found": lambda: animate.ffmpeg(), "without": "a recording shows as a link and doesn't play inline in a pull request"},
+]
+ACCOUNTS = [
+    {"file": "hq-agent", "login": "hq-agent",
+     "ask": "A GitHub token for the account that leads, writes briefs and reviews work. Sign in to GitHub as "
+            "hq-agent and make a fine-grained token with your-org as the resource owner, for the repos above, "
+            "with Issues, Pull requests and Contents read and write, and Commit statuses and Actions read-only. Include "
+            "the evidence repo too: Contents is there so this account can store pictures in it."},
+    {"file": "hq-dev-agent", "login": "hq-dev-agent",
+     "ask": "A GitHub token for the account that plans and builds. Sign in to GitHub as hq-dev-agent and make a "
+            "fine-grained token with your-org as the resource owner, for the repos above and the evidence repo, with Issues, "
+            "Pull requests and Contents read and write, and Commit statuses and Actions read-only."},
+]
+LINEAR = {"file": ROUTES["mirror_acts_as"], "who": "dev-agent",
+          "ask": "A Linear key, so the cards in Linear keep up. Sign in to Linear as Dev Agent and make a key limited to "
+                 "the Agents team that can read, and create and update issues."}
+INTAKE = {"file": ROUTES["intake"]["acts_as"], "who": "agent",
+          "ask": "A Linear key, so the product owner and the feature owner can read the captures you tag. Sign in to Linear as "
+                 "Product Agent and make a key that can read every team you capture in, and create and update issues and comments."}
+
+
+def say(state, text):
+    print(f"  {state:<8} {text}")
+
+
+def version(program):
+    try:
+        done = subprocess.run([program, "--version"], capture_output=True, text=True, timeout=20)
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    return (done.stdout or done.stderr).strip().splitlines()[0] if done.returncode == 0 else None
+
+
+def found(need):
+    """Say whether a program the company needs is on this machine."""
+    return bool(need["found"]() if need.get("found") else version(need["program"]))
+
+
+def signed_in(need):
+    """Say whether a program reports that someone is signed in to it. True when it has no way to say."""
+    if not need.get("signed_in"):
+        return True
+    try:
+        return subprocess.run(need["signed_in"], capture_output=True, stdin=subprocess.DEVNULL, timeout=30).returncode == 0
+    except (OSError, subprocess.TimeoutExpired):
+        return True
+
+
+def listed(names):
+    return names[0] if len(names) == 1 else ", ".join(names[:-1]) + " and " + names[-1]
+
+
+def settle_programs(asking):
+    """Install each program the company needs that this machine lacks, after one question, then report on every one.
+
+    Return True when every program the lead can't work without is there.
+    """
+    provision.widen_path()
+    missing = [need for need in NEEDS if not found(need)]
+    if missing and asking:
+        brew_first = provision.needs_homebrew()
+        ways = "Homebrew, which this Mac lacks too and whose installer asks for the Mac's password" if brew_first else (
+            listed(sorted({provision.way(need)[0] for need in missing if provision.way(need)})) or "no way this machine has")
+        if ask_yes(f"This machine lacks {listed([need['what'] for need in missing])}. Install {'it' if len(missing) == 1 else 'them'} now, with {ways}?"):
+            problem = provision.install_homebrew() if brew_first else None
+            say("problem" if problem else "installed", f"Homebrew could not be installed: {problem}" if problem else "Homebrew") if brew_first else None
+            for need in missing:
+                problem = provision.install(need, lambda need=need: found(need))
+                say("problem" if problem else "installed", f"{need['what']} could not be installed: {problem}" if problem else
+                    need["what"] + (f". Next, {need['then']}" if need.get("then") else ""))
+    ready = True
+    for need in NEEDS:
+        if found(need):
+            shown = need["program"] if need.get("found") else f"{need['program']}: {version(need['program'])}"
+            say("ok", shown + ("" if signed_in(need) else f". Nobody is signed in to it yet: {need['then']}"))
+        elif need.get("without"):
+            say("missing", f"{need['program']}, so {need['without']}. Get it from {need['from']}")
+        else:
+            say("missing", f"{need['program']}. Get it from {need['from']}" + (f", then {need['then']}" if need.get("then") else ""))
+            ready = False
+    return ready
+
+
+def ask_yes(question):
+    return input(f"  {question} [Y/n] ").strip().lower() in ("", "y", "yes")
+
+
+def settle_herdr(asking):
+    """Make sure the Herdr app, or herdr-core alone where there is no desktop, is installed and the core is running."""
+    what, how = herdr.what_to_install()
+    have = herdr.is_installed()
+    if not have and asking and ask_yes(f"{what[0].upper() + what[1:]}, where each run can be watched, is not installed. Install it now with {how}?"):
+        have = herdr.install()
+        say("installed" if have else "problem", what if have else f"{what} could not be installed: {herdr.last_problem or 'no reason given'}")
+    elif have:
+        say("ok", what)
+    else:
+        say("missing", f"{what}. Get it from https://herdr.dev/download/")
+    found = herdr.program()
+    if not found and asking and ask_yes(f"herdr-core, the server the Herdr app runs on, is not installed. Install it now with its installer from {herdr.CORE_INSTALLER}?"):
+        worked = herdr.install_core()
+        say("installed" if worked else "problem", "herdr-core" if worked else f"herdr-core could not be installed: {herdr.last_problem or 'no reason given'}")
+        found = herdr.program()
+    if not found:
+        say("missing", "hc, the command of herdr-core. Get it from https://herdr.dev/core/")
+        return False
+    say("ok", f"hc: {version(found)}")
+    if herdr.server_is_up():
+        say("ok", "herdr-core is running")
+    elif asking and herdr.start_server():
+        say("started", "herdr-core. Open the Herdr app to watch")
+    else:
+        say("missing", "herdr-core is not running" + ("" if not asking else " and could not be started"))
+        return False
+    return have
+
+
+PANEL = HERE / "herdr-panel" / "mods" / "agent-hq"
+
+
+def settle_mobius():
+    """Put Mobius's own mod over the base release's in the Herdr app, at the commit this repo names."""
+    name = f"Mobius {mobius.PINS['commit'][:7]}, the chat view"
+    problem = mobius.fetch()
+    if problem:
+        say("problem", f"{name}, could not be fetched from {mobius.PINS['repository']}: {problem}. The mod in the Herdr app is left as it is")
+        return
+    if mobius.mod_state() == "same":
+        say("ok", name)
+        return
+    changed, trouble = mobius.install_mod()
+    say("problem" if trouble else "installed", f"{name}, was taken back, because the Herdr app found a problem with it: {trouble}" if trouble
+        else f"{name}, in {changed} of its files. Restart the Herdr app to see them")
+
+
+def settle_panel(asking):
+    """Put Mobius, the company panel and the company's layout into the Herdr app, or bring them up to date.
+
+    Mobius is the chat view. It is built on a release of someone else's program,
+    which is installed after a question that says what it does. The company's layout is that release's
+    with the company panel added, so it is only written once both are in place
+    and the panel has passed the app's check. A layout that works keeps working.
+    """
+    if herdr.panel_state(PANEL) == "no app":
+        say("skipped", "the chat and the company panel: the Herdr app has not been opened on this machine yet. Open it once, then run this again")
+        return
+    chat, panel, layout = mobius.base_state(), herdr.panel_state(PANEL), mobius.layout_state()
+    if not asking:
+        if (chat, panel, layout) != ("same", "same", "same") or mobius.mod_state() != "same":
+            say("missing" if "missing" in (chat, panel, layout) or layout == "no base" else "outdated",
+                "the chat, the company panel and their layout in the Herdr app")
+        return
+    version = mobius.PINS["base"]["version"]
+    if chat == "same":
+        say("ok", f"the release Mobius is built on, {version}, with its helper program")
+    elif ask_yes(f"The chat view is Mobius. It shows each role's conversation with a reply box. It is built on someone else's program, Flockbook {version}, whose helper "
+                 "reads the agents' conversation files, and types into their terminals when you press send. Install it now?"):
+        problem = mobius.install_base()
+        say("problem" if problem else ("installed" if chat == "missing" else "updated"),
+            f"the release Mobius is built on could not be installed: {problem}" if problem else f"the release Mobius is built on, {version}, with its helper program")
+        chat = mobius.base_state()
+    if chat == "same":
+        changed = mobius.settle_settings()
+        if changed:
+            say("set", f"Mobius's settings: {', '.join(changed)}. This repo names the version to use, so the helper doesn't look for a newer one")
+        settle_mobius()
+    else:
+        say("missing", f"the release Mobius is built on, {version}, so the chat view and the company layout can't be shown")
+    if panel != "same":
+        placed = herdr.install_panel(PANEL)
+        say("installed" if panel == "missing" else "updated", f"the company panel, at {placed}")
+    problem = herdr.check_mod(herdr.app_home() / "mods" / PANEL.name)
+    say("problem" if problem else "ok", f"the company panel did not pass the Herdr app's check: {problem}" if problem
+        else "the company panel passes the Herdr app's check")
+    if problem or chat != "same":
+        if layout != "same":
+            say("skipped", "the company layout: it needs Mobius and a company panel that passes the check, so the layout in the Herdr app is left as it was")
+        return
+    layout = mobius.layout_state()
+    if layout != "same":
+        placed = mobius.install_layout()
+        say("installed" if layout == "missing" else "updated", f"the company layout, at {placed}")
+    if mobius.settle_keys():
+        say("set", "the company layout's keys, the same as Mobius's")
+    if layout != "missing":
+        return
+    name = mobius.PINS["our_layout"]
+    if ask_yes("Show the company layout in Herdr now? It is Mobius's chat with the company on the right. Ctrl-Shift-L switches back to your own."):
+        failed = herdr.switch_layout(name) or herdr.layout_problem(name)
+        say("problem" if failed else "ok", f"Herdr could not show the company layout: {failed}" if failed else "Herdr shows the company layout")
+
+
+EVIDENCE = json.loads((HERE / "evidence" / "evidence.json").read_text())
+EVIDENCE_ACCOUNTS = sorted({ROUTES["roles"][role]["acts_as"] for role in EVIDENCE["who"]})
+
+
+def settle_evidence():
+    """Say whether each account that takes pictures can store them, and what to change on its token when it can't."""
+    repo, short = EVIDENCE["repo"], False
+    for name in EVIDENCE_ACCOUNTS:
+        path = STATE / "accounts" / f"{name}.env"
+        token = read_env(path).get("GH_TOKEN") if path.exists() else None
+        if not token:
+            continue
+        reaches, github_said = storing(repo, dict(os.environ, GH_TOKEN=token))
+        short |= reaches != "write"
+        if reaches == "write":
+            say("ok", f"{name} can store pictures in {repo}")
+        elif reaches == "none":
+            say("missing", f"{name}'s token can't see {repo}, so it can't store pictures. GitHub said: {github_said}. "
+                           f"Edit the token on GitHub: under Repository access, add {repo} to its selected repositories")
+        else:
+            say("missing", f"{name}'s token can read {repo} and can't write files there. GitHub said: {github_said}. "
+                           "Edit the token on GitHub: under Repository permissions, set Contents to Read and write")
+    if short:
+        print("           A change to a token can also wait on an organisation owner. Look in the organisation's settings, under "
+              "Personal access tokens, for a pending request.")
+
+
+def settle_browser(asking):
+    """Make sure the roles have a browser to open the app in and take pictures with."""
+    if browser.node_problem() and asking and ask_yes(
+            f"{browser.node_problem()}. Install Node.js 22 with Homebrew, beside the one this machine uses and without replacing it?"):
+        failed = browser.install_node()
+        say("problem" if failed else "installed", f"Node.js 22 could not be installed: {failed}" if failed else "Node.js 22, for the roles' browser")
+    found = browser.problem()
+    if found and not browser.node_problem() and asking and ask_yes("The roles need a browser to show a change working: Playwright with its own Chromium, about 300 MB, "
+                                    "kept under the state folder. Install it now?"):
+        found = browser.install()
+        say("problem" if found else "installed", f"the roles' browser could not be installed: {found}" if found else "the roles' browser")
+    elif found:
+        say("missing", f"the roles' browser, so no role can take pictures of a change: {found}")
+    else:
+        say("ok", "the roles' browser opens")
+
+
+def read_env(path):
+    pairs = (line.split("=", 1) for line in path.read_text().splitlines() if "=" in line and not line.lstrip().startswith("#"))
+    return {key.strip(): value.strip() for key, value in pairs}
+
+
+def save_env(path, values):
+    """Write an account's sign-ins where only this user can read them."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.parent.chmod(0o700)
+    scratch = path.with_suffix(".new")
+    scratch.touch(mode=0o600)
+    scratch.chmod(0o600)
+    scratch.write_text("".join(f"{key}={value}\n" for key, value in values.items()))
+    scratch.replace(path)
+
+
+def judge_github(account, token):
+    """Check a GitHub token against what an account needs. Return (problems, notes)."""
+    env = dict(os.environ, GH_TOKEN=token)
+    login = whose_token(env)
+    problems, notes = [], []
+    if not login:
+        return ["GitHub does not accept this token"], notes
+    notes.append(f"belongs to {login}")
+    if login != account["login"]:
+        problems.append(f"it belongs to {login}, and this file is for {account['login']}")
+    for repo in REPOS:
+        can = reach(repo, env)
+        if can == "none":
+            problems.append(f"it can't read {repo}")
+        elif can != "write":
+            problems.append(f"it can't write issues in {repo}")
+        said = checks_reach(repo, env) if can != "none" else ""
+        if said:
+            problems.append(f"it can't read the checks on {repo}, so a pull request there can't be signed off. GitHub said: "
+                            f"{said}. Edit the token on GitHub: under Repository permissions, set Actions and "
+                            "Commit statuses to Read-only")
+        said = threads_reach(repo, env) if can != "none" else ""
+        if said:
+            problems.append(f"it can't read the review threads on {repo}, so a pull request there can't be signed off. GitHub said: "
+                            f"{said}. Edit the token on GitHub: under Repository permissions, set Pull requests to Read and write")
+    return problems, notes
+
+
+def judge_linear(key, who=None):
+    """Check a Linear key by asking whose it is. Return (problems, notes)."""
+    wanted = who or LINEAR["who"]
+    before = os.environ.get("LINEAR_API_KEY")
+    os.environ["LINEAR_API_KEY"] = key
+    try:
+        who = linear.ask("{ viewer { displayName } }")["viewer"]["displayName"]
+    except linear.Unreachable as error:
+        return [f"this machine could not reach Linear to check it ({error}). That is about the connection, not the key"], []
+    except linear.Refused:
+        return ["Linear does not accept this key"], []
+    finally:
+        os.environ.pop("LINEAR_API_KEY")
+        if before is not None:
+            os.environ["LINEAR_API_KEY"] = before
+    problems = [] if who == wanted else [f"it belongs to {who}, and this file's Linear key should be {wanted}'s"]
+    return problems, [f"belongs to {who}"]
+
+
+def settle(name, key, label, question, judge, asking):
+    """Check one sign-in in an account's file, asking for it if it is missing. Return True when it is in place and sound."""
+    path = STATE / "accounts" / f"{name}.env"
+    values = read_env(path) if path.exists() else {}
+    if path.exists() and path.stat().st_mode & 0o077:
+        path.chmod(0o600)
+        say("fixed", f"{path.name} was readable by other users of this machine; it is closed now")
+    if values.get(key):
+        problems, notes = judge(values[key])
+        say("ok" if not problems else "problem", f"{path.name}, {label}: " + "; ".join(notes + problems))
+        return not problems
+    if not asking:
+        say("missing", f"{path.name}, {label}")
+        return False
+    print(f"\n  {path.name} has no {label}. {question}")
+    secret = getpass.getpass("  Paste it here (it stays hidden), or press Enter to skip: ").strip()
+    if not secret:
+        say("skipped", f"{path.name}, {label}")
+        return False
+    problems, notes = judge(secret)
+    if problems:
+        say("refused", f"{path.name}, {label}: " + "; ".join(problems) + ". Nothing was saved.")
+        return False
+    save_env(path, dict(values, **{key: secret}))
+    say("saved", f"{path.name}, {label}: " + "; ".join(notes))
+    return True
+
+
+def main():
+    asking = sys.argv[1:] != ["--check"]
+    if sys.argv[1:] not in ([], ["--check"]):
+        print(__doc__.strip(), file=sys.stderr)
+        return 1
+    searched = os.environ.get("PATH", "").split(os.pathsep)
+    print("Programs")
+    ready = settle_programs(asking)
+    core = settle_herdr(asking)
+    settle_panel(asking)
+    settle_browser(asking)
+    ready &= core
+    if core and version("claude"):
+        trusted, message = lead.settle_claude_trust(lambda: asking and ask_yes(
+            f"Claude asks whether to trust each new run folder. Answer yes once for {STATE}, which covers them all?"))
+        say("ok" if trusted else "missing", message)
+        ready &= trusted
+    if not version("gh"):
+        print("\nNot ready. Install gh and run this again; the tokens can't be checked without it.")
+        return 1
+
+    print(f"\nSign-ins, kept in {STATE / 'accounts'}")
+    print("  The repos: " + ", ".join(REPOS))
+    for account in ACCOUNTS:
+        ready &= settle(account["file"], "GH_TOKEN", "GitHub token", account["ask"],
+                        lambda token, a=account: judge_github(a, token), asking)
+    mirror = settle(LINEAR["file"], "LINEAR_API_KEY", "Linear key", LINEAR["ask"], judge_linear, asking)
+    intake = settle(INTAKE["file"], "LINEAR_API_KEY", "Linear key", INTAKE["ask"], lambda key: judge_linear(key, INTAKE["who"]), asking)
+    settle_evidence()
+
+    print("\n" + ("Ready." if ready else "Not ready: see the lines above."))
+    if not mirror:
+        print("Linear won't be kept up to date until Dev Agent's key is in place. The lead works without it.")
+    if not intake:
+        print("Captures tagged in Linear won't be picked up until Product Agent's key is in place. The lead works without it.")
+    new = [place for place in os.environ.get("PATH", "").split(os.pathsep) if place not in searched]
+    if new and ready:
+        print(f"Open a new terminal before you start the lead: this one doesn't search {listed(new)} yet, where some programs were installed.")
+    if ready:
+        print("Start everything with:  tools/lead/lead.py up")
+    return 0 if ready else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

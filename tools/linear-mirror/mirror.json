@@ -1,0 +1,28 @@
+{
+  "team": "AGT",
+  "closed": {"not_planned": "Rejected", "completed": "Shipped"},
+  "pull_request_labels": [
+    ["agent-pr-approved", "Human Approved"],
+    ["agent-pr-signed-off", "Agent Approved"],
+    ["agent-pr-changes-requested", "In Review"],
+    ["agent-pr-ready", "In Review"]
+  ],
+  "signed_off_label": "agent-pr-signed-off",
+  "stale_sign_off": "In Review",
+  "issue_labels": [
+    ["agent-build-ready", "Build"],
+    ["agent-plan-ready", "Plan"],
+    ["agent-task-approved", "Plan"],
+    ["agent-task-up-next", "Ready to clear"],
+    ["agent-task", "Queued"],
+    ["agent-brief", "Brief"]
+  ],
+  "no_label": "Inbox",
+  "pull_request_order": ["In Review", "Agent Approved", "Human Approved"],
+  "founders": ["founder-one", "founder-two"],
+  "commands": [
+    {"from": "Ready to clear", "to": "Plan", "adds": "agent-task-approved", "on": "issue"},
+    {"from": "Agent Approved", "to": "Human Approved", "adds": "agent-pr-approved", "on": "pull request"}
+  ],
+  "closed_lookback_days": 14
+}

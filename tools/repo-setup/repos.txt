@@ -1,0 +1,4 @@
+# The repos Agent HQ roles work in. One owner/repo per line.
+your-org/product-api
+your-org/product-web
+your-org/product-app

@@ -1,0 +1,21 @@
+name	color	description
+agent-brief	c5def5	A brief: the contract for a piece of work, written by the feature owner
+agent-brief-changes-requested	e99695	The product owner sent the brief back. Starts the feature owner's revision
+agent-rejection-proposed	eb5757	A role proposes not taking this on, and says why. A founder comments /reject or /keep
+agent-needs-human-input	d93f0b	A role asks a person a question here. Its work is held until someone comments /answer
+agent-task	FD3DB5	Tasks assigned AI Agent
+agent-task-up-next	f9a825	The task is unblocked and next in line. Waits for a founder to approve it
+agent-task-approved	fbca04	A founder approved the task. Starts the planner's plan
+agent-planning	c2e0c6	The planner hasn't opened every task of this brief yet. Starts the planner again if it stopped
+agent-plan-ready	8250df	A task: its body is the plan. Starts the plan reviewer's plan review
+agent-plan-changes-requested	f08a5d	The plan was sent back. Starts the planner's revision
+agent-build-ready	0e8a16	The plan is reviewed and locked. Starts the builder
+agent-pr-ready	45c7a4	Agent has created a PR for the task
+agent-pr-changes-requested	ef2137	There are PR comments for the agent to address
+agent-pr-signed-off-claude	5b8def	The build reviewer on Claude signed off on the PR's current commit
+agent-pr-signed-off-gemini	5bb3ef	The build reviewer on Gemini signed off on the PR's current commit
+agent-pr-signed-off	1d76db	Both build reviewers signed off on the PR's current commit. Starts the builder's final eval
+agent-pr-eval-passed	0e8a16	The final eval showed the change working on the real product. Waits for a founder to approve
+agent-pr-eval-skipped	fbca04	The final eval didn't apply or left something unproven. The reason is in a comment
+agent-brief-accepted	0e8a16	The feature owner checked what shipped and it meets the brief. The lead's tool closes the brief
+agent-pr-approved	39FF14	The PR created by an agent has been approved by a human.(Alternative to approving the PR)

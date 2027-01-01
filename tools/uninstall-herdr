@@ -1,0 +1,179 @@
+#!/usr/bin/env python3
+"""Remove the Herdr app and herdr-core from this machine, so tools/setup can install them fresh.
+
+  tools/uninstall-herdr            say what will go, ask, then remove it
+  tools/uninstall-herdr --dry-run  say what would go and remove nothing
+  tools/uninstall-herdr --yes      remove without asking
+  tools/uninstall-herdr --purge    also remove Herdr's settings, mods and saved terminals
+
+It stops herdr-core first, which ends every terminal it is running. It removes
+only what Herdr's own installers put on the machine. Settings are kept unless
+--purge is given. Nothing of Agent HQ's is touched: the account files and the
+record of runs under ~/.agent-hq stay.
+Exit: 0 done or nothing to do, 1 refused or something could not be removed.
+"""
+import json
+import os
+import pathlib
+import platform
+import shutil
+import subprocess
+import sys
+
+LSREGISTER = "/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister"
+
+
+def home():
+    return pathlib.Path.home()
+
+
+def xdg(variable, default):
+    return pathlib.Path(os.environ.get(variable) or home() / default)
+
+
+def core_bundle():
+    """Return the Herdr Core.app bundle that ~/.local/bin/herdr-core lives in on a Mac, or None."""
+    core = home() / ".local" / "bin" / "herdr-core"
+    if not core.is_symlink():
+        return None
+    for parent in core.resolve().parents:
+        if parent.name == "Herdr Core.app":
+            return parent
+    return None
+
+
+def is_ours(path):
+    """Say whether ~/.local/bin/hc is the link Herdr's installer made, and not some other program called hc."""
+    return path.is_symlink() and pathlib.Path(os.readlink(path)).name == "herdr-core"
+
+
+def what_to_remove(purge):
+    """List (path, why) for everything Herdr's installers put on this machine that is still there."""
+    data, binaries = xdg("XDG_DATA_HOME", ".local/share"), home() / ".local" / "bin"
+    found = [(home() / "Applications" / "Herdr.app", "the app"), (pathlib.Path("/Applications/Herdr.app"), "the app"),
+             (data / "herdr-app", "the app"), (data / "applications" / "herdr-app.desktop", "its launcher entry"),
+             (data / "icons" / "hicolor" / "scalable" / "apps" / "herdr-app.svg", "its icon"),
+             (binaries / "herdr-app", "the app's command")]
+    if core_bundle():
+        found.append((core_bundle(), "herdr-core"))
+    found.append((binaries / "herdr-core", "herdr-core"))
+    if is_ours(binaries / "hc"):
+        found.append((binaries / "hc", "herdr-core's command"))
+    if purge:
+        found += [(xdg("XDG_CONFIG_HOME", ".config") / "herdr-app", "the app's settings and mods"),
+                  (xdg("XDG_CONFIG_HOME", ".config") / "herdr-core", "herdr-core's settings"),
+                  (xdg("XDG_STATE_HOME", ".local/state") / "herdr-core", "herdr-core's saved terminals")]
+    return [(path, why) for path, why in found if path.exists() or path.is_symlink()]
+
+
+def brew_has_the_app():
+    """Say whether Homebrew installed the Herdr app here, so that Homebrew is asked to take it away."""
+    if platform.system() != "Darwin" or not shutil.which("brew"):
+        return False
+    return subprocess.run(["brew", "list", "--cask", "herdr-app"], capture_output=True, stdin=subprocess.DEVNULL).returncode == 0
+
+
+def process_is_alive(pid):
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except (PermissionError, OverflowError):
+        return True
+    return True
+
+
+def lead_is_running():
+    lock = home() / ".agent-hq" / "lead.pid"
+    return lock.exists() and lock.read_text().strip().isdigit() and process_is_alive(int(lock.read_text()))
+
+
+def live_terminals():
+    """Return the names of the terminals herdr-core is running now, or [] if it isn't running."""
+    program = shutil.which("hc") or str(home() / ".local" / "bin" / "hc")
+    try:
+        done = subprocess.run([program, "ls", "--json"], capture_output=True, text=True, timeout=20, stdin=subprocess.DEVNULL)
+        listed = json.loads(done.stdout).get("terminals", []) if done.returncode == 0 else []
+    except (OSError, ValueError, subprocess.TimeoutExpired):
+        return []
+    return [terminal.get("name") or terminal.get("address", "?") for terminal in listed if terminal.get("state") == "live"]
+
+
+def stop_core():
+    program = shutil.which("hc") or str(home() / ".local" / "bin" / "hc")
+    try:
+        subprocess.run([program, "server", "stop"], capture_output=True, timeout=30, stdin=subprocess.DEVNULL)
+    except (OSError, subprocess.TimeoutExpired):
+        pass
+
+
+def remove(path):
+    """Remove one file, link or folder. Return an error message, or None when it is gone."""
+    try:
+        if path.suffix == ".app" and pathlib.Path(LSREGISTER).exists():
+            subprocess.run([LSREGISTER, "-u", str(path)], capture_output=True)
+        if path.is_symlink() or path.is_file():
+            path.unlink()
+        else:
+            shutil.rmtree(path)
+    except OSError as error:
+        return str(error)
+    return None
+
+
+def main():
+    flags = set(sys.argv[1:])
+    if flags - {"--dry-run", "--yes", "--purge"}:
+        print(__doc__.strip(), file=sys.stderr)
+        return 1
+    found = what_to_remove("--purge" in flags)
+    by_brew = brew_has_the_app()
+    elsewhere = [shutil.which(name) for name in ("hc", "herdr-core")
+                 if shutil.which(name) and pathlib.Path(shutil.which(name)) not in [path for path, _ in found]]
+    if not found and not by_brew:
+        print("Nothing of Herdr's is installed here.")
+        for path in elsewhere:
+            print(f"  A command is still at {path}. Herdr's installers did not put it there, so it is left alone.")
+        return 0
+    running = live_terminals()
+    print("This will remove:")
+    if by_brew:
+        print("  Homebrew's herdr-app package  (the app and its command)")
+    for path, why in found:
+        print(f"  {path}  ({why})")
+    for path in elsewhere:
+        print(f"Left alone: {path}. Herdr's installers did not put it there.")
+    if not any(why.startswith("herdr-core") for _, why in found) and not elsewhere:
+        print("herdr-core is not installed here, so there is no hc command and nothing to stop.")
+    if "--purge" not in flags:
+        print("Herdr's settings, mods and saved terminals are kept. Add --purge to remove them too.")
+    if running:
+        print(f"herdr-core is running {len(running)} terminal(s), which will end: {', '.join(running[:8])}")
+    if lead_is_running():
+        print("The lead is running on this machine. Stop it first, or it will fail to start runs.")
+    if "--dry-run" in flags:
+        print("Dry run: nothing was removed.")
+        return 0
+    if "--yes" not in flags and input("Remove these? [y/N] ").strip().lower() not in ("y", "yes"):
+        print("Nothing was removed.")
+        return 1
+    stop_core()
+    if by_brew:
+        done = subprocess.run(["brew", "uninstall", "--cask", "herdr-app"], capture_output=True, text=True, stdin=subprocess.DEVNULL)
+        print("  removed  Homebrew's herdr-app package" if done.returncode == 0 else f"  could not remove  Homebrew's herdr-app package: {done.stderr.strip()[:200]}")
+    failed = 0
+    for path, why in found:
+        if not (path.exists() or path.is_symlink()):
+            continue
+        problem = remove(path)
+        failed += bool(problem)
+        print(f"  {'could not remove' if problem else 'removed'}  {path}" + (f": {problem}" if problem else ""))
+    refresh = shutil.which("update-desktop-database")
+    if refresh:
+        subprocess.run([refresh, str(xdg("XDG_DATA_HOME", ".local/share") / "applications")], capture_output=True)
+    print("Herdr is removed. Run tools/setup to install it fresh." if not failed else "Some of Herdr could not be removed. See above.")
+    return 1 if failed else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
