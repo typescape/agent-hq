@@ -243,7 +243,7 @@ class Mobius(unittest.TestCase):
     def test_the_commit_this_repo_names_is_a_full_one_on_the_company_s_repository(self):
         named = self.saved[2]
         self.assertRegex(named["commit"], r"^[0-9a-f]{40}$")
-        self.assertEqual(named["repository"], "https://github.com/your-org/mobius.git")
+        self.assertEqual(named["repository"], "https://github.com/typescape/mobius.git")
 
 
 class Settings(Base):
