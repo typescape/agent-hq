@@ -30,7 +30,7 @@ The checks GitHub runs on the commit, such as its CI, are a condition of a sign-
 
 ## A criterion that needs the live product
 
-Some acceptance criteria can only be run against live models or real data. Those belong to the **final eval**, which the evaluator runs on staging once both reviewers have signed off, or the builder for a brief planned before eval issues existed. They are not checks that could not run, and they never wait on a founder.
+Some acceptance criteria can only be run against live models or real data. Those belong to the **final eval**, which the evaluator runs on staging once both reviewers have signed off. They are not checks that could not run, and they never wait on a founder.
 
 - **Give your verdict on everything else.** A criterion that goes to the final eval doesn't make a verdict `INCONCLUSIVE` and doesn't hold a sign-off.
 - **Hand each one over in writing.** List it in the review under "For the final eval", in the task's own words, with what would prove it: what to do, how many times, and what must be seen.

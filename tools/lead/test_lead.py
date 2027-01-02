@@ -109,8 +109,8 @@ class Routes(unittest.TestCase):
         self.assertEqual(route(*one, "agent-pr-changes-requested", pull_request=True), ("builder", "Fix"))
         self.assertIsNone(route(*both, pull_request=True))
         signed = both + ["agent-pr-signed-off"]
-        self.assertEqual(route(*signed, pull_request=True), ("builder", "Final eval"))
-        self.assertEqual(route("agent-pr-ready", "agent-pr-signed-off", pull_request=True), ("builder", "Final eval"))
+        self.assertIsNone(route(*signed, pull_request=True))
+        self.assertIsNone(route("agent-pr-ready", "agent-pr-signed-off", pull_request=True))
         self.assertIsNone(route(*signed, "agent-pr-eval-passed", pull_request=True))
         self.assertIsNone(route(*signed, "agent-pr-eval-skipped", pull_request=True))
         self.assertEqual(route(*signed, "agent-pr-changes-requested", pull_request=True), ("builder", "Fix"))
@@ -249,344 +249,14 @@ WORK = f"{APP}#1150"
 SIGNED = ("agent-pr-ready", "agent-pr-signed-off-claude", "agent-pr-signed-off-gemini", "agent-pr-signed-off")
 
 
-def task_of(repo, number, *labels, together=None, after=None, parent=WORK):
-    """Stand in for a task under the brief, with a section on its final eval when `together` or `after` is given."""
-    found = dict(item(number, "agent-plan-ready", "agent-build-ready", *labels, has_open_pull_request=True), repo=repo, work=parent, parent=parent, state="open",
-                 url=f"https://github.com/{repo}/issues/{number}")
-    if together is not None or after is not None:
-        found["eval_order"] = {"with": list(together or []), "after": list(after or [])}
-    return found
+def task_of(repo, number, *labels, parent=WORK):
+    """Stand in for a task under the brief."""
+    return dict(item(number, "agent-plan-ready", "agent-build-ready", *labels, has_open_pull_request=True), repo=repo, work=parent, parent=parent, state="open",
+                url=f"https://github.com/{repo}/issues/{number}")
 
 
 def pull_of(repo, number, closes, *labels, work=WORK):
     return dict(item(number, *labels, pull_request=True), repo=repo, work=work, closes=closes, url=f"https://github.com/{repo}/pull/{number}")
-
-
-class EvalOrders(unittest.TestCase):
-    """The sections on how final evals run: which tasks are evaluated together, and which merge first."""
-
-    def setUp(self):
-        self.reads, self.closed, self.failing = [], {}, set()
-        self.addCleanup(setattr, lead, "issue_facts", lead.issue_facts)
-        folder = tempfile.TemporaryDirectory()
-        self.addCleanup(folder.cleanup)
-        self.addCleanup(setattr, lead, "STATE", lead.STATE)
-        lead.STATE = pathlib.Path(folder.name)
-        lead.ORDERS.update(read={}, unread={})
-        lead.SAID_ON_ORDER.clear()
-        self.addCleanup(lambda: (lead.ORDERS.update(read={}, unread={}), lead.SAID_ON_ORDER.clear()))
-        lead.issue_facts = self.issue_facts
-        self.brief = dict(item(1150, "agent-brief", "agent-task-approved"), repo=APP, work=WORK, sub_issues=3)
-        self.app_task = task_of(APP, 1103, together=[f"{REPO}#273"], after=[])
-        self.web_task = task_of(REPO, 273, together=[], after=[])
-        self.api_task = task_of(API, 571)
-
-    def issue_facts(self, repo, number):
-        ref = f"{repo}#{number}"
-        self.reads.append(ref)
-        if ref in self.failing:
-            return None, "gh: Bad Gateway (HTTP 502)"
-        if ref in self.closed:
-            return dict({"is_pull_request": False}, **self.closed[ref], repo=repo, number=int(number)), ""
-        return None, "gh: Not Found (HTTP 404)"
-
-    def close(self, task, reason="completed"):
-        """Take a task out of the list of open issues, as GitHub's list would once it is closed, and let a read find it closed."""
-        body = lead.eval_order.section(task["eval_order"]["with"], task["eval_order"]["after"]) if "eval_order" in task else ""
-        self.closed[ref_of(task)] = {"state": "closed", "state_reason": reason, "labels": set(task["labels"]), "parent": task["parent"], "body": body}
-
-    def decide(self, items, runs=()):
-        lead.note_eval_orders(items, CONFIG)
-        return {d["ref"]: d for d in lead.decide(items, list(runs), CONFIG) if d["routine"] == "Final eval"}
-
-    def why(self, items, ref, runs=()):
-        step = self.decide(items, runs)[ref]
-        return step["action"], step["why"]
-
-    def test_a_task_s_section_is_read_from_its_body_and_a_pull_request_s_is_not(self):
-        def fact(number, body="", pull_request=False):
-            return {"number": number, "state": "open", "state_reason": None, "labels": set(), "body": body,
-                    "is_pull_request": pull_request, "title": "", "url": "", "parent": None, "sub_issues": 0}
-        written = "## Plan\n\nDo it.\n\n" + lead.eval_order.section([f"{REPO}#273"], [f"{API}#571"])
-        before, lead.read_repo = lead.read_repo, lambda repo: {
-            3: fact(3, written), 4: fact(4, "## Plan"), 5: fact(5, written, True), 6: fact(6, written.replace("Merges after", "Merges before"))}
-        try:
-            items = {i["number"]: i for i in lead.read_items([REPO])}
-        finally:
-            lead.read_repo = before
-        self.assertEqual(items[3]["eval_order"], {"with": [f"{REPO}#273"], "after": [f"{API}#571"]})
-        self.assertNotIn("eval_order", items[4])
-        self.assertNotIn("eval_order", items[5])
-        self.assertIn("a line the section doesn't allow", items[6]["eval_order"]["unreadable"])
-
-    def test_a_group_holds_the_final_eval_until_every_other_task_of_it_has_a_signed_off_pull_request(self):
-        self.app_task["eval_order"]["after"] = []
-        app_pr = pull_of(APP, 1200, f"{APP}#1103", *SIGNED)
-        items = [self.brief, self.app_task, self.web_task, app_pr]
-        self.assertEqual(self.why(items, f"{APP}#1200"),
-                         ("queued", "its final eval waits: product-web#273 is evaluated together with it and has no pull request yet"))
-        self.assertEqual(self.decide(items)[f"{APP}#1200"]["held"], "Final eval waits: product-web#273 is evaluated together with it and has no pull request yet")
-        web_pr = pull_of(REPO, 300, f"{REPO}#273", "agent-pr-ready", "agent-pr-signed-off-claude")
-        items.append(web_pr)
-        self.assertEqual(self.why(items, f"{APP}#1200"),
-                         ("queued", "its final eval waits: product-web#273 is evaluated together with it, and its pull request product-web#300 isn't signed off yet"))
-        web_pr["labels"] |= set(SIGNED)
-        steps = self.decide(items)
-        self.assertEqual(sorted(step["action"] for step in steps.values()), ["queued", "start"])
-        self.assertEqual(self.reads, [])
-
-    def test_naming_a_task_on_one_side_is_enough_for_both_to_wait(self):
-        self.app_task["eval_order"]["after"] = []
-        self.web_task["eval_order"]["after"] = []
-        web_pr = pull_of(REPO, 300, f"{REPO}#273", *SIGNED)
-        self.assertEqual(self.why([self.brief, self.app_task, self.web_task, web_pr], f"{REPO}#300"),
-                         ("queued", "its final eval waits: product-app#1103 is evaluated together with it and has no pull request yet"))
-        del self.web_task["eval_order"]
-        lead.save_marks("orders.json", {})
-        self.assertEqual(self.why([self.brief, self.app_task, self.web_task, web_pr], f"{REPO}#300")[1],
-                         "its final eval waits: product-app#1103 is evaluated together with it and has no pull request yet")
-
-    def test_a_task_that_loses_its_section_holds_every_final_eval_of_its_brief_until_it_is_back(self):
-        app_pr, web_pr = pull_of(APP, 1110, f"{APP}#1103", *SIGNED), pull_of(REPO, 300, f"{REPO}#273", *SIGNED)
-        items = [self.brief, self.app_task, self.web_task, app_pr, web_pr]
-        self.assertEqual(sorted(step["action"] for step in self.decide(items).values()), ["queued", "start"])
-        del self.app_task["eval_order"]
-        steps = self.decide(items)
-        why = ("its final eval waits: product-app#1103 had a section on how its final eval runs and it is gone from its body. "
-               "Set it again with tools/task/order.py, or comment /retry on product-app#1103 to go on without it")
-        self.assertEqual({ref: (step["action"], step["why"]) for ref, step in steps.items()},
-                         {f"{APP}#1110": ("queued", why), f"{REPO}#300": ("queued", why)})
-        self.assertIn("Its section on how its final eval runs was there and is gone", lead.check_problems(items, CONFIG)[0][1])
-        said = lead.eval_order_lines(items, list(steps.values()), CONFIG)
-        self.assertEqual(said, [f"{APP}#1103 had a section on how its final eval runs and it is gone from its body, so every final eval of "
-                                f"{WORK} is held. Set it again with tools/task/order.py, or a founder comments /retry on it"])
-        self.assertEqual(lead.eval_order_lines(items, list(steps.values()), CONFIG), [])
-        self.app_task["eval_order"] = {"with": [f"{REPO}#273"], "after": []}
-        self.assertEqual(sorted(step["action"] for step in self.decide(items).values()), ["queued", "start"])
-
-    def test_a_brief_whose_only_section_is_lost_is_still_held(self):
-        app_pr, web_pr = pull_of(APP, 1110, f"{APP}#1103", *SIGNED), pull_of(REPO, 300, f"{REPO}#273", *SIGNED)
-        del self.web_task["eval_order"]
-        items = [self.brief, self.app_task, self.web_task, app_pr, web_pr]
-        self.decide(items)
-        del self.app_task["eval_order"]
-        self.assertEqual({step["action"] for step in self.decide(items).values()}, {"queued"})
-
-    def test_a_task_never_seen_with_a_section_or_no_longer_open_holds_nothing(self):
-        app_pr = pull_of(APP, 1110, f"{APP}#1103", *SIGNED)
-        del self.web_task["eval_order"]
-        items = [self.brief, self.app_task, self.web_task, app_pr, pull_of(REPO, 300, f"{REPO}#273", *SIGNED)]
-        self.assertEqual(sorted(step["action"] for step in self.decide(items).values()), ["queued", "start"])
-        self.decide([self.brief, self.app_task])
-        self.assertEqual(lead.load_marks("orders.json"), {f"{APP}#1103": {"brief": WORK}})
-
-    def test_a_task_of_the_group_that_shipped_or_was_closed_as_not_planned_holds_nothing(self):
-        self.app_task["eval_order"]["after"] = []
-        app_pr = pull_of(APP, 1200, f"{APP}#1103", *SIGNED)
-        for reason in ("completed", "not_planned"):
-            lead.ORDERS.update(read={}, unread={})
-            self.close(self.web_task, reason)
-            self.assertEqual(self.why([self.brief, self.app_task, app_pr], f"{APP}#1200")[0], "start", reason)
-        self.assertEqual(self.reads, [f"{REPO}#273", f"{REPO}#273"])
-
-    def test_a_task_that_merges_first_holds_the_final_eval_until_it_is_closed_as_merged(self):
-        self.app_task["eval_order"]["after"] = [f"{API}#571"]
-        app_pr = pull_of(APP, 1200, f"{APP}#1103", *SIGNED)
-        web_pr = pull_of(REPO, 300, f"{REPO}#273", *SIGNED)
-        items = [self.brief, self.app_task, self.web_task, self.api_task, app_pr, web_pr]
-        self.assertEqual(self.why(items, f"{APP}#1200")[1],
-                         "its final eval waits: product-api#571 has to merge first, and has no pull request yet")
-        api_pr = pull_of(API, 572, f"{API}#571", *SIGNED, "agent-pr-eval-skipped")
-        items.append(api_pr)
-        self.assertEqual(self.why(items, f"{APP}#1200")[1],
-                         "its final eval waits: product-api#571 has to merge first, and its pull request product-api#572 isn't merged yet")
-        self.close(self.api_task, "not_planned")
-        items = [self.brief, self.app_task, self.web_task, app_pr, web_pr]
-        self.assertEqual(self.why(items, f"{APP}#1200")[1], "its final eval waits: product-api#571 has to merge first, but it was closed as not planned, "
-                                                               "so it never will. Change the order with tools/task/order.py")
-        lead.ORDERS.update(read={}, unread={})
-        self.close(self.api_task)
-        self.assertEqual(sorted(step["action"] for step in self.decide(items).values()), ["queued", "start"])
-
-    def test_an_order_that_names_another_brief_s_task_or_cannot_be_met_holds_the_eval_and_says_so(self):
-        app_pr = pull_of(APP, 1200, f"{APP}#1103", *SIGNED)
-        web_pr = pull_of(REPO, 300, f"{REPO}#273", *SIGNED)
-        other = task_of(REPO, 280, parent=f"{APP}#1300")
-        cases = [
-            ({"with": [f"{REPO}#280"], "after": []}, None,
-             "product-web#280 is named in how this work's final evals run, but it is under product-app#1300, not under product-app#1150"),
-            ({"with": [f"{REPO}#273"], "after": []}, {"with": [], "after": [f"{APP}#1103"]},
-             "the order can't be met, because product-web#273 is evaluated together with your-org/product-app#1103, and also has to merge after it. Change it with tools/task/order.py"
-             .replace("product-web#273 is", "your-org/product-web#273 is")),
-            ({"with": [], "after": [f"{REPO}#273"]}, {"with": [], "after": [f"{APP}#1103"]},
-             "the order can't be met, because the merges wait for each other in a loop: your-org/product-app#1103, which merges after "
-             "your-org/product-web#273, which merges after your-org/product-app#1103. Change it with tools/task/order.py"),
-        ]
-        for app_order, web_order, why in cases:
-            self.app_task["eval_order"] = app_order
-            if web_order is None:
-                self.web_task.pop("eval_order", None)
-            else:
-                self.web_task["eval_order"] = web_order
-            items = [self.brief, self.app_task, self.web_task, other, app_pr, web_pr]
-            step = self.decide(items)[f"{APP}#1200"]
-            self.assertEqual((step["action"], step["why"]), ("queued", f"its final eval waits: {why}"))
-
-    def test_a_section_a_hand_broke_holds_the_eval(self):
-        self.app_task["eval_order"] = {"unreadable": "it has a line the section doesn't allow: - Merges before: x"}
-        app_pr = pull_of(APP, 1200, f"{APP}#1103", *SIGNED)
-        self.assertEqual(self.why([self.brief, self.app_task, self.web_task, app_pr], f"{APP}#1200"),
-                         ("queued", "its final eval waits: the section on how the final eval of product-app#1103 runs can't be read: "
-                                    "it has a line the section doesn't allow: - Merges before: x. Set it again with tools/task/order.py"))
-
-    def test_a_broken_section_on_a_task_that_names_this_one_holds_its_eval_even_when_this_task_has_none(self):
-        self.app_task["eval_order"] = {"unreadable": "it has a line the section doesn't allow: - Merges before: x"}
-        del self.web_task["eval_order"]
-        web_pr = pull_of(REPO, 300, f"{REPO}#273", *SIGNED)
-        self.assertEqual(self.why([self.brief, self.app_task, self.web_task, web_pr], f"{REPO}#300"),
-                         ("queued", "its final eval waits: the section on how the final eval of product-app#1103 runs can't be read: "
-                                    "it has a line the section doesn't allow: - Merges before: x. Set it again with tools/task/order.py"))
-
-    def test_a_pull_request_or_an_open_issue_missing_from_the_list_is_read_once_a_look_and_held_by_what_it_is(self):
-        app_pr = pull_of(APP, 1200, f"{APP}#1103", *SIGNED)
-        web_pr = pull_of(REPO, 300, f"{REPO}#273", *SIGNED)
-        self.app_task["eval_order"] = {"with": [f"{REPO}#300"], "after": []}
-        self.closed[f"{REPO}#300"] = {"state": "open", "state_reason": None, "labels": set(SIGNED), "parent": None, "body": "", "is_pull_request": True}
-        items = [self.brief, self.app_task, self.web_task, app_pr, web_pr]
-        self.assertEqual(self.why(items, f"{APP}#1200")[1], "its final eval waits: product-web#300 is named in how this work's final evals run, "
-                                                               "but it is a pull request. Name the task it closes, with tools/task/order.py")
-        outside = "your-org/product-elsewhere#9"
-        self.app_task["eval_order"] = {"with": [], "after": [outside]}
-        self.closed[outside] = {"state": "open", "state_reason": None, "labels": {"agent-plan-ready"}, "parent": WORK, "body": ""}
-        self.reads.clear()
-        for _ in range(2):
-            self.assertEqual(self.why(items, f"{APP}#1200")[1], "its final eval waits: product-elsewhere#9 has to merge first, and has no pull request yet")
-        self.assertEqual(self.reads, [outside, outside])
-        self.assertEqual(lead.check_problems(items, CONFIG), [])
-
-    def test_only_a_task_closed_as_completed_is_kept_and_one_seen_open_again_is_read_afresh(self):
-        self.app_task["eval_order"]["after"] = [f"{API}#571"]
-        app_pr = pull_of(APP, 1200, f"{APP}#1103", *SIGNED)
-        web_pr = pull_of(REPO, 300, f"{REPO}#273", *SIGNED)
-        items = [self.brief, self.app_task, self.web_task, app_pr, web_pr]
-        for reason in ("not_planned", "duplicate", None):
-            self.close(self.api_task, reason)
-            self.assertIn(f"has to merge first, but it was closed as {(reason or 'nothing').replace('_', ' ')}, so it never will", self.why(items, f"{APP}#1200")[1])
-        self.assertEqual(len(self.reads), 3)
-        self.close(self.api_task)
-        self.assertEqual(sorted(step["action"] for step in self.decide(items).values()), ["queued", "start"])
-        self.decide(items)
-        self.assertEqual(len(self.reads), 4)
-        self.decide(items + [self.api_task])
-        self.close(self.api_task, "not_planned")
-        self.assertIn("closed as not planned", self.why(items, f"{APP}#1200")[1])
-        self.assertEqual(len(self.reads), 5)
-
-    def test_a_task_whose_eval_is_skipped_in_a_group_holds_nothing_once_signed_off_and_waits_for_the_group_itself(self):
-        self.app_task["eval_order"] = {"with": [f"{API}#571"], "after": []}
-        del self.web_task["eval_order"]
-        app_pr = pull_of(APP, 1200, f"{APP}#1103", *SIGNED)
-        api_pr = pull_of(API, 572, f"{API}#571", *SIGNED)
-        steps = self.decide([self.brief, self.app_task, self.web_task, self.api_task, api_pr])
-        self.assertEqual(steps[f"{API}#572"]["why"], "its final eval waits: product-app#1103 is evaluated together with it and has no pull request yet")
-        api_pr["labels"].add("agent-pr-eval-skipped")
-        self.assertEqual(self.why([self.brief, self.app_task, self.web_task, self.api_task, api_pr, app_pr], f"{APP}#1200")[0], "start")
-
-    def test_a_read_that_fails_holds_the_eval_is_listed_as_a_problem_and_is_printed_once(self):
-        self.app_task["eval_order"]["after"] = [f"{API}#571"]
-        self.failing.add(f"{API}#571")
-        app_pr = pull_of(APP, 1200, f"{APP}#1103", *SIGNED)
-        web_pr = pull_of(REPO, 300, f"{REPO}#273", *SIGNED)
-        items = [self.brief, self.app_task, self.web_task, app_pr, web_pr]
-        steps = self.decide(items)
-        self.assertEqual({step["action"] for step in steps.values()}, {"queued"})
-        self.assertEqual(steps[f"{APP}#1200"]["why"], "its final eval waits: product-api#571 can't be read, so what it holds isn't known. "
-                                                          "GitHub said: gh: Bad Gateway (HTTP 502)")
-        self.assertIn("product-api#571 can't be read. GitHub said: gh: Bad Gateway (HTTP 502)",
-                      dict((ref_of(i), what) for i, what in lead.check_problems(items, CONFIG))[f"{APP}#1200"])
-        lines = lead.eval_order_lines(items, list(steps.values()), CONFIG)
-        self.assertEqual(len(lines), 2)
-        self.assertEqual(lead.eval_order_lines(items, list(steps.values()), CONFIG), [])
-        self.failing.clear()
-        self.close(self.api_task)
-        steps = self.decide(items)
-        self.assertEqual(sorted(step["action"] for step in steps.values()), ["queued", "start"])
-        self.assertEqual(lead.check_problems(items, CONFIG), [])
-
-    def test_a_task_read_as_closed_is_not_read_again(self):
-        self.app_task["eval_order"]["after"] = [f"{API}#571"]
-        self.close(self.api_task)
-        app_pr = pull_of(APP, 1200, f"{APP}#1103", *SIGNED)
-        web_pr = pull_of(REPO, 300, f"{REPO}#273", *SIGNED)
-        for _ in range(3):
-            self.decide([self.brief, self.app_task, self.web_task, app_pr, web_pr])
-        self.assertEqual(self.reads, [f"{API}#571"])
-        self.decide([self.brief, self.app_task, self.web_task, pull_of(APP, 1200, f"{APP}#1103", "agent-pr-ready")])
-        self.assertEqual(len(self.reads), 1)
-
-    def test_with_no_section_the_open_pull_requests_decide_as_before_and_the_lead_says_so_once(self):
-        for task in (self.app_task, self.web_task):
-            del task["eval_order"]
-        app_pr = pull_of(APP, 1200, f"{APP}#1103", *SIGNED)
-        items = [self.brief, self.app_task, self.web_task, self.api_task, app_pr]
-        steps = self.decide(items)
-        self.assertEqual(steps[f"{APP}#1200"]["action"], "start")
-        items.append(pull_of(REPO, 300, f"{REPO}#273", "agent-pr-ready"))
-        steps = self.decide(items)
-        self.assertEqual(steps[f"{APP}#1200"]["why"], "another pull request of this work is still in review, and they are evaluated together")
-        lines = lead.eval_order_lines(items, list(steps.values()), CONFIG)
-        self.assertEqual(lines, [f"{WORK} has 3 tasks and says nothing about how their final evals run, so a final eval waits only for the pull requests "
-                                 "of the work that are open now. tools/task/order.py sets the order"])
-        self.assertEqual(lead.eval_order_lines(items, list(steps.values()), CONFIG), [])
-        self.assertEqual(self.reads, [])
-
-    def test_a_declared_brief_s_final_eval_does_not_wait_for_a_pull_request_outside_its_group(self):
-        self.app_task["eval_order"] = {"with": [], "after": []}
-        del self.web_task["eval_order"]
-        app_pr = pull_of(APP, 1200, f"{APP}#1103", *SIGNED)
-        web_pr = pull_of(REPO, 300, f"{REPO}#273", "agent-pr-ready")
-        self.assertEqual(self.why([self.brief, self.app_task, self.web_task, app_pr, web_pr], f"{APP}#1200")[0], "start")
-
-    def test_one_final_eval_at_a_time_still_holds_with_a_group(self):
-        self.app_task["eval_order"]["after"] = []
-        self.web_task["eval_order"]["after"] = []
-        elsewhere = f"{REPO}#400"
-        items = [self.brief, self.app_task, self.web_task, pull_of(APP, 1200, f"{APP}#1103", *SIGNED), pull_of(REPO, 300, f"{REPO}#273", *SIGNED),
-                 pull_of(REPO, 401, elsewhere, *SIGNED, work=elsewhere)]
-        steps = self.decide(items)
-        self.assertEqual(sorted(step["action"] for step in steps.values()), ["queued", "queued", "start"])
-        live = [ended(next(ref for ref, step in steps.items() if step["action"] == "start"), "builder", "Final eval", [], lead.LIVE)]
-        self.assertEqual(sorted(step["action"] for step in self.decide(items, live).values()), ["queued", "queued", "running"])
-
-    def test_a_brief_whose_app_and_web_parts_are_evaluated_once_together_after_the_api_merges(self):
-        for task in (self.app_task, self.web_task):
-            task["eval_order"]["after"] = [f"{API}#571"]
-        api_pr = pull_of(API, 572, f"{API}#571", *SIGNED, "agent-pr-eval-skipped")
-        app_pr = pull_of(APP, 1200, f"{APP}#1103", *SIGNED)
-        items = [self.brief, self.app_task, self.web_task, self.api_task, api_pr, app_pr]
-        self.assertNotIn(f"{API}#572", self.decide(items))
-        self.assertEqual(self.why(items, f"{APP}#1200")[1], "its final eval waits: product-web#273 is evaluated together with it and has no pull request yet")
-        web_pr = pull_of(REPO, 300, f"{REPO}#273", "agent-pr-ready")
-        items.append(web_pr)
-        self.assertEqual(self.why(items, f"{APP}#1200")[1],
-                         "its final eval waits: product-web#273 is evaluated together with it, and its pull request product-web#300 isn't signed off yet")
-        web_pr["labels"] |= set(SIGNED)
-        steps = self.decide(items)
-        self.assertEqual({ref: step["why"] for ref, step in steps.items()}, {
-            f"{APP}#1200": "its final eval waits: product-api#571 has to merge first, and its pull request product-api#572 isn't merged yet",
-            f"{REPO}#300": "its final eval waits: product-api#571 has to merge first, and its pull request product-api#572 isn't merged yet"})
-        api_pr["labels"].add("agent-pr-approved")
-        self.close(self.api_task)
-        items = [self.brief, self.app_task, self.web_task, app_pr, web_pr]
-        steps = self.decide(items)
-        self.assertEqual(sorted(step["action"] for step in steps.values()), ["queued", "start"])
-        started = next(ref for ref, step in steps.items() if step["action"] == "start")
-        live = [ended(started, "builder", "Final eval", [], lead.LIVE)]
-        self.assertEqual({step["action"] for step in self.decide(items, live).values()}, {"queued", "running"})
-        for pr in (app_pr, web_pr):
-            pr["labels"].add("agent-pr-eval-passed")
-        self.assertEqual(self.decide(items, [dict(live[0], status=lead.DONE)]), {})
-        self.assertEqual(self.reads, [f"{API}#571"])
 
 
 NEW = f"{APP}#1400"
@@ -600,7 +270,7 @@ def eval_of(number, tasks, after=(), *labels, verdict="No run yet."):
 
 
 class Evals(unittest.TestCase):
-    """An eval issue: the lead starts the evaluator on it once its group is ready, one eval at a time, and the old final eval stays for the rest."""
+    """An eval issue: the lead starts the evaluator on it once its group is ready, one eval at a time."""
 
     def setUp(self):
         self.reads, self.closed, self.acts = [], {}, []
@@ -634,7 +304,7 @@ class Evals(unittest.TestCase):
         self.closed[ref_of(task)] = {"state": "closed", "state_reason": reason, "labels": set(task["labels"]), "parent": task["parent"]}
 
     def steps(self, items, runs=()):
-        lead.note_eval_orders(items, CONFIG)
+        lead.note_eval_issues(items, CONFIG)
         return {d["ref"]: d for d in lead.decide(items, list(runs), CONFIG)}
 
     def why(self, items, ref, runs=()):
@@ -670,7 +340,6 @@ class Evals(unittest.TestCase):
         self.close(self.api_task)
         steps = self.steps(items)
         self.assertEqual((steps[f"{APP}#1410"]["role"], steps[f"{APP}#1410"]["action"]), ("evaluator", "start"))
-        self.assertEqual({ref for ref, step in steps.items() if step["routine"] == "Final eval"}, set(), "the builder's final eval doesn't start on them")
 
     def test_nothing_starts_the_evaluator_before_a_pull_request_is_signed_off_or_after_every_one_has_its_result(self):
         items = self.merged_api()
@@ -693,27 +362,34 @@ class Evals(unittest.TestCase):
         self.app_pr["labels"] = set(SIGNED)
         self.assertEqual(self.steps(items)[f"{APP}#1410"]["action"], "start")
 
-    def test_one_eval_at_a_time_across_the_evaluator_and_the_builder_s_old_final_eval(self):
-        items = self.merged_api()
-        old = dict(pull_of(API, 700, f"{API}#699", *SIGNED, work=f"{API}#698"))
-        steps = self.steps(items + [old])
-        self.assertEqual(sorted((step["routine"], step["action"]) for step in steps.values() if step["routine"] in ("Evaluate", "Final eval")),
-                         [("Evaluate", "queued"), ("Final eval", "start")])
-        self.assertEqual(steps[f"{APP}#1410"]["why"], "another final eval is running, and they share one staging")
+    def test_one_eval_at_a_time_because_evals_share_staging(self):
+        other_brief = f"{API}#1500"
+        other_task = task_of(API, 1501, parent=other_brief)
+        other = dict(eval_of(1510, [f"{API}#1501"]), repo=API, work=other_brief, parent=other_brief, url=f"https://github.com/{API}/issues/1510")
+        other_pr = pull_of(API, 1520, f"{API}#1501", *SIGNED, work=other_brief)
+        items = self.merged_api() + [other_task, other, other_pr]
+        steps = self.steps(items)
+        actions = {ref: steps[ref]["action"] for ref in (f"{APP}#1410", f"{API}#1510")}
+        self.assertEqual(sorted(actions.values()), ["queued", "start"])
+        waiting = next(ref for ref, action in actions.items() if action == "queued")
+        self.assertEqual(steps[waiting]["why"], "another eval is running, and they share one staging")
         live = [ended(f"{APP}#1410", "evaluator", "Evaluate", [], lead.LIVE)]
-        self.assertEqual(self.steps(items + [old], live)[f"{API}#700"]["action"], "queued")
-        live = [ended(f"{API}#700", "builder", "Final eval", [], lead.LIVE)]
-        self.assertEqual(self.steps(items, live)[f"{APP}#1410"]["action"], "queued")
+        self.assertEqual(self.steps(items, live)[f"{API}#1510"]["action"], "queued")
 
-    def test_a_pull_request_with_no_eval_issue_is_evaluated_as_today_and_one_its_brief_s_evals_left_out_is_held(self):
-        old = pull_of(APP, 1200, f"{APP}#1103", *SIGNED)
-        self.assertEqual(self.why([old], f"{APP}#1200"), ("Final eval", "start", "nobody is on it"))
-        self.assertEqual(self.steps([old])[f"{APP}#1200"]["role"], "builder")
+    def test_a_signed_off_pull_request_whose_task_no_eval_issue_names_is_not_evaluated_and_is_listed_as_a_problem(self):
+        alone = pull_of(APP, 1200, f"{APP}#1103", *SIGNED)
+        self.assertNotIn(f"{APP}#1200", self.steps([alone]))
+        self.assertIn("no eval issue under its brief names its task product-app#1103",
+                      dict((ref_of(i), what) for i, what in lead.check_problems([alone], CONFIG))[f"{APP}#1200"])
         left_out = pull_of(APP, 1430, f"{APP}#1402", *SIGNED, work=NEW)
-        routine, action, why = self.why(self.merged_api() + [left_out], f"{APP}#1430")
-        self.assertEqual((routine, action), ("Final eval", "queued"))
-        self.assertEqual(why, "its final eval waits: its brief has an eval issue, and none names its task product-app#1402. "
-                              "The planner adds the task to an eval with tools/eval/open.py --revise")
+        items = self.merged_api() + [left_out]
+        self.assertNotIn(f"{APP}#1430", self.steps(items))
+        problems = dict((ref_of(i), what) for i, what in lead.check_problems(items, CONFIG))
+        self.assertIn("names its task product-app#1402, so it isn't evaluated", problems[f"{APP}#1430"])
+        self.assertNotIn(f"{APP}#1420", problems)
+        waiting = pull_of(APP, 1431, f"{APP}#1403", "agent-pr-ready", "agent-pr-signed-off-claude", work=NEW)
+        lead.note_eval_issues([waiting], CONFIG)
+        self.assertNotIn("eval_orphan", waiting)
 
     def test_when_a_pull_request_of_an_eval_loses_its_result_the_others_lose_theirs_and_the_eval_runs_again(self):
         items = self.merged_api()
@@ -794,12 +470,6 @@ class Evals(unittest.TestCase):
         self.assertIn(lead.html.escape(words.split(" · ")[0]), lead.render_page(items, [], [], CONFIG))
         self.assertEqual(lead.settle_eval_results(items, CONFIG), [])
 
-    def test_a_pull_request_its_brief_s_evals_left_out_gets_no_old_flow_advice(self):
-        left_out = pull_of(APP, 1430, f"{APP}#1402", *SIGNED, work=NEW)
-        items = self.merged_api() + [left_out]
-        steps = self.steps(items)
-        self.assertEqual(lead.eval_order_lines(items, list(steps.values()), CONFIG), [])
-
     def test_the_eval_issue_is_closed_once_every_pull_request_it_covers_has_merged(self):
         items = self.merged_api()
         self.assertEqual(lead.close_finished_evals(items, CONFIG), [])
@@ -822,9 +492,10 @@ class Evals(unittest.TestCase):
         items = self.merged_api()
         steps = self.steps(items)
         self.assertNotIn(f"{APP}#1410", steps)
-        self.assertEqual({steps[ref]["action"] for ref in (f"{APP}#1420", f"{REPO}#420")}, {"queued"})
-        self.assertIn("none names its task", steps[f"{APP}#1420"]["why"])
-        self.assertIn("Its group can't be read, so its pull requests wait", dict((ref_of(i), what) for i, what in lead.check_problems(items, CONFIG))[f"{APP}#1410"])
+        self.assertFalse({f"{APP}#1420", f"{REPO}#420"} & set(steps))
+        problems = dict((ref_of(i), what) for i, what in lead.check_problems(items, CONFIG))
+        self.assertIn("Its group can't be read, so its pull requests wait", problems[f"{APP}#1410"])
+        self.assertIn("no eval issue under its brief names its task", problems[f"{APP}#1420"])
 
     def test_the_panel_says_where_an_eval_stands_and_its_last_verdict(self):
         self.assertEqual(lead.stage_of(self.eval, CONFIG), "Eval locked. Runs once its pull requests are signed off")
@@ -845,16 +516,6 @@ class Evals(unittest.TestCase):
             lead.read_repo = before
         self.assertEqual((found[1410]["eval_group"], found[1410]["eval_verdict"]), ({"tasks": [f"{APP}#1401"], "after": []}, "Passed on 2027-01-01."))
         self.assertNotIn("eval_group", found[1411])
-
-    def test_the_lead_says_once_when_the_last_brief_on_the_old_final_eval_stops_using_it(self):
-        old_brief = dict(item(1150, "agent-brief", "agent-task-approved"), repo=APP, work=WORK)
-        old_task = task_of(APP, 1103)
-        new = [self.brief, self.app_task, self.eval]
-        self.assertEqual(lead.old_flow_lines(new, CONFIG), [])
-        self.assertEqual(lead.old_flow_lines(new + [old_brief, old_task], CONFIG), [])
-        said = lead.old_flow_lines(new + [old_brief], CONFIG)
-        self.assertEqual(said, [CONFIG["evals"]["old_flow_gone"]])
-        self.assertEqual(lead.old_flow_lines(new, CONFIG), [])
 
 
 ROUTE = next(route for route in CONFIG["timed_routes"] if route["id"] == "clear-the-next")
@@ -1331,7 +992,7 @@ class Briefs(unittest.TestCase):
         self.assertIn(f"- {REPO}#4 was closed by {REPO}#5 and {REPO}#7, which were merged.", self.acts[0][2]["body"])
 
     def test_a_live_run_on_the_work_holds_the_brief(self):
-        live = dict(ended(f"{REPO}#4", "builder", "Final eval", [], lead.LIVE), id="r1", work=f"{REPO}#1", pid=__import__("os").getpid(), folder=self.folder.name)
+        live = dict(ended(f"{REPO}#4", "evaluator", "Evaluate", [], lead.LIVE), id="r1", work=f"{REPO}#1", pid=__import__("os").getpid(), folder=self.folder.name)
         lead.save_runs([live])
         self.assertEqual((self.look(), self.reads, self.acts), ([], [], []))
         lead.save_runs([dict(live, status=lead.DONE, exit=0)])
@@ -2717,6 +2378,7 @@ class Runs(unittest.TestCase):
 
     def test_the_second_reviewer_starts_once_the_first_has_signed_and_a_founder_waits_for_both(self):
         self.config["commands"]["antigravity"] = ["sh", "-c", 'printf "%s" "$1" > got', "run", "{prompt}"]
+        self.config["commands"]["claude"] = ["sh", "-c", 'printf "%s" "$1" > got', "run", "{prompt}"]
         self.items[:] = [item(5, "agent-pr-ready", "agent-pr-signed-off-claude", pull_request=True)]
         self.assertIn(f"started build reviewer (gemini) on {REPO}#5: Code review", self.look())
         run = self.wait_for_end()[0]
@@ -2724,13 +2386,13 @@ class Runs(unittest.TestCase):
         self.assertIn("You are the build reviewer at the company.", got)
         self.assertIn("\nYour seat is Gemini. Your sign-off label is agent-pr-signed-off-gemini.\n", got)
         self.assertEqual(run["role"], "build-reviewer-gemini")
-        self.items[:] = [item(5, "agent-pr-ready", "agent-pr-signed-off-claude", "agent-pr-signed-off-gemini", pull_request=True)]
+        self.signed_by_both()
         looked = self.look()
         self.assertIn("every reviewer has signed off", looked)
-        self.assertIn(f"started builder on {REPO}#5: Final eval", looked)
+        self.assertIn(f"started evaluator on {REPO}#8: Evaluate", looked)
         self.assertEqual(self.acts, [("POST", "issues/5/labels", [("labels[]", "agent-pr-signed-off")])])
         run = self.wait_for_end()[-1]
-        self.assertIn("Run this routine: Final eval.", (pathlib.Path(run["folder"]) / "got").read_text())
+        self.assertIn("Run this routine: Evaluate.", (pathlib.Path(run["folder"]) / "got").read_text())
         state = lead.company_state(lead.SEEN["items"], [], lead.load_runs(), self.config)
         self.assertEqual(state["waiting"], [])
         self.items[0]["labels"] |= {"agent-pr-signed-off", "agent-pr-eval-passed"}
@@ -2740,7 +2402,12 @@ class Runs(unittest.TestCase):
                          [("Approve the merge: comment /approve. Its final eval passed · product-web#5", "approve")])
 
     def signed_by_both(self):
-        self.items[:] = [item(5, "agent-pr-ready", "agent-pr-signed-off-claude", "agent-pr-signed-off-gemini", pull_request=True)]
+        """Stand in for a pull request both reviewers signed, with its task and the eval issue that names the task, under one brief."""
+        brief = f"{REPO}#1"
+        task = dict(item(900, "agent-plan-ready", "agent-build-ready", has_open_pull_request=True), work=brief, parent=brief, state="open")
+        evaluation = dict(item(8, "agent-eval", "agent-plan-ready", "agent-build-ready"), work=brief, parent=brief, state="open",
+                          eval_group={"tasks": [TASK_OF_A_PULL], "after": []}, eval_verdict="No run yet.")
+        self.items[:] = [item(5, "agent-pr-ready", "agent-pr-signed-off-claude", "agent-pr-signed-off-gemini", pull_request=True), task, evaluation]
         return self.items[0]
 
     def stage(self):
@@ -2822,7 +2489,7 @@ class Runs(unittest.TestCase):
         self.checks = {"failed": [], "running": [], "passed": 3}
         looked = self.look()
         self.assertEqual(self.acts, [("POST", "issues/5/labels", [("labels[]", "agent-pr-signed-off")])])
-        self.assertIn(f"started builder on {REPO}#5: Final eval", looked)
+        self.assertIn(f"started evaluator on {REPO}#8: Evaluate", looked)
         self.assertEqual((lead.CHECKS_WAIT, self.stage()), ({}, "Signed off. Final eval is next"))
         self.wait_for_end()
 
@@ -3000,7 +2667,7 @@ class Runs(unittest.TestCase):
         looked = self.look()
         self.assertEqual(self.acts, [("POST", "issues/5/labels", [("labels[]", "agent-pr-signed-off")])])
         self.assertIn(f"{REPO}#5: every reviewer has signed off", looked)
-        self.assertIn(f"started builder on {REPO}#5: Final eval", looked)
+        self.assertIn(f"started evaluator on {REPO}#8: Evaluate", looked)
         self.wait_for_end()
 
     def test_a_pull_request_whose_threads_are_all_resolved_or_that_has_none_is_signed_off(self):
@@ -3032,7 +2699,7 @@ class Runs(unittest.TestCase):
         self.assertIn("It waits: 1 for the builder to answer and resolve and 1 for the person who opened it", self.look())
         self.wait_for_end()
         self.threads = [thread(1, by="a-founder", last_by="hq-dev-agent", resolved=True), thread(2, resolved=True)]
-        self.assertIn(f"started builder on {REPO}#5: Final eval", self.look())
+        self.assertIn(f"started evaluator on {REPO}#8: Evaluate", self.look())
         self.assertEqual(self.waits_on_you(), [])
         self.wait_for_end()
 
@@ -3132,25 +2799,15 @@ class Runs(unittest.TestCase):
         said, acts, left = settle("agent-pr-ready", *seats, "agent-pr-signed-off", "agent-pr-eval-passed", "agent-pr-approved")
         self.assertEqual(acts, [])
 
-    def test_one_final_eval_at_a_time_because_they_share_staging(self):
-        signed = ["agent-pr-ready", "agent-pr-signed-off"]
-        items = [item(5, *signed, pull_request=True), item(6, *signed, pull_request=True), item(7, "agent-pr-changes-requested", pull_request=True)]
-        steps = {d["ref"]: (d["routine"], d["action"], d["why"]) for d in lead.decide(items, [], CONFIG)}
-        self.assertEqual(steps[f"{REPO}#5"][:2], ("Final eval", "start"))
-        self.assertEqual(steps[f"{REPO}#6"], ("Final eval", "queued", "another final eval is running, and they share one staging"))
-        self.assertEqual(steps[f"{REPO}#7"][:2], ("Fix", "start"))
-        live = [ended(f"{REPO}#9", "builder", "Final eval", [], lead.LIVE)]
-        steps = {d["ref"]: d["action"] for d in lead.decide(items[:1], live, CONFIG)}
-        self.assertEqual(steps[f"{REPO}#5"], "queued")
-
-    def test_final_evals_go_in_the_order_they_became_ready_and_the_line_survives_a_restart(self):
-        signed = ["agent-pr-ready", "agent-pr-signed-off"]
+    def test_evals_go_in_the_order_they_became_ready_and_the_line_survives_a_restart(self):
+        def ready(number):
+            return dict(item(number, "agent-eval", "agent-plan-ready", "agent-build-ready"), work=f"{REPO}#{number}", eval_due=True, eval_verdict="")
         self.addCleanup(lambda: lead.IN_LINE.update(since={}))
-        lead.note_the_line([item(6, *signed, pull_request=True), item(1, "agent-brief")], self.config)
+        lead.note_the_line([ready(6), item(1, "agent-brief")], self.config)
         first = lead.load_marks("line.json")
         self.assertEqual(list(first), [f"{REPO}#6"])
         lead.save_marks("line.json", {f"{REPO}#6": "2026-12-22T10:00:00Z"})
-        items = [item(5, *signed, pull_request=True), item(6, *signed, pull_request=True)]
+        items = [ready(5), ready(6)]
         lead.IN_LINE["since"] = {}
         lead.note_the_line(items, self.config)
         self.assertEqual(lead.load_marks("line.json")[f"{REPO}#6"], "2026-12-22T10:00:00Z")
@@ -3158,21 +2815,6 @@ class Runs(unittest.TestCase):
         self.assertEqual(steps, {f"{REPO}#6": "start", f"{REPO}#5": "queued"})
         lead.note_the_line(items[:1], self.config)
         self.assertEqual(list(lead.load_marks("line.json")), [f"{REPO}#5"])
-
-    def test_the_pull_requests_of_one_piece_of_work_wait_for_each_other_and_are_evaluated_together(self):
-        signed = ["agent-pr-ready", "agent-pr-signed-off-claude", "agent-pr-signed-off-gemini", "agent-pr-signed-off"]
-        work = f"{REPO}#1"
-        web_task = dict(item(5, *signed, pull_request=True), work=work)
-        app_task = dict(item(6, "agent-pr-ready", "agent-pr-signed-off-claude", pull_request=True), work=work)
-        other = dict(item(7, "agent-pr-ready", pull_request=True), work=f"{REPO}#2")
-        steps = {d["ref"]: (d["routine"], d["action"], d["why"]) for d in lead.decide([web_task, app_task, other], [], CONFIG)}
-        self.assertEqual(steps[f"{REPO}#5"], ("Final eval", "queued", "another pull request of this work is still in review, and they are evaluated together"))
-        app_task["labels"] |= {"agent-pr-signed-off-gemini", "agent-pr-signed-off"}
-        steps = {d["ref"]: (d["routine"], d["action"]) for d in lead.decide([web_task, app_task, other], [], CONFIG)}
-        self.assertEqual((steps[f"{REPO}#5"], steps[f"{REPO}#6"]), (("Final eval", "start"), ("Final eval", "queued")))
-        web_task["labels"].add("agent-pr-eval-passed")
-        app_task["labels"].add("agent-pr-eval-passed")
-        self.assertEqual([d["ref"] for d in lead.decide([web_task, app_task], [], CONFIG)], [])
 
     def test_changes_on_a_task_sends_its_plan_back_to_the_planner(self):
         self.config["commands"]["antigravity"] = ["true"]
@@ -3234,19 +2876,6 @@ class Runs(unittest.TestCase):
         self.assertEqual(self.acts[1][2], [("content", "confused")])
         self.assertIn("could not set labels", self.acts[2][2][0][1])
         self.assertNotIn("started planner", looked)
-
-    def test_retry_on_a_task_that_lost_its_section_lets_the_final_evals_go_on_without_it(self):
-        brief = dict(item(60, *SHIPPED), sub_issues=1, work=f"{REPO}#60")
-        task = dict(item(61, "agent-plan-ready", "agent-build-ready"), work=f"{REPO}#60", parent=f"{REPO}#60")
-        self.items[:] = [brief, task]
-        lead.save_marks("orders.json", {f"{REPO}#61": {"brief": f"{REPO}#60"}})
-        self.look_and_start_nobody()
-        self.assertEqual(lead.load_marks("orders.json"), {f"{REPO}#61": {"brief": f"{REPO}#60"}})
-        self.comments = {REPO: [said(40, 61, "/retry it was dropped on purpose")]}
-        looked = self.look_and_start_nobody()
-        self.assertIn(f"/retry on {REPO}#61 by a-founder: done", looked)
-        self.assertIn(("POST", "issues/comments/40/reactions", [("content", "+1")]), self.acts)
-        self.assertEqual(lead.load_marks("orders.json"), {})
 
     def test_retry_lets_a_stuck_step_run_again(self):
         self.config["commands"]["claude"] = ["sh", "-c", "exit 3"]

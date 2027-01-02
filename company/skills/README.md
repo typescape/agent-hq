@@ -51,7 +51,7 @@ A skill lives with the role that owns it. A skill more than one role uses lives 
 
 | Skill | What it is for | Source |
 | --- | --- | --- |
-| [final-eval](../../domains/dev/roles/evaluator/skills/final-eval/SKILL.md) | Running an eval on staging and posting its results, case by case. The builder follows it too, for a pull request no eval issue covers | ours |
+| [final-eval](../../domains/dev/roles/evaluator/skills/final-eval/SKILL.md) | Running an eval on staging and posting its results, case by case. | ours |
 
 ## Build reviewer
 

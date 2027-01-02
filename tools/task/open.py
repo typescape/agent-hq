@@ -4,11 +4,6 @@
   open.py --brief BRIEF_URL --repo OWNER/REPO --title TITLE --plan FILE
   open.py --brief BRIEF_URL --adopt ISSUE_URL --plan FILE
 
-Either form also takes --evaluated-with TASK and --merges-after TASK, each as
-often as needed, and writes them under the plan as the section that says how
-the task's final eval runs. tools/task/order.py says what they mean and sets
-or changes them later. Without either, the body has no section.
-
 The first creates the issue in the repo the work will happen in, with the plan
 as its body under a link to the brief. It labels the issue agent-plan-ready,
 which starts the plan review, and makes it a sub-issue of the brief. It prints
@@ -59,13 +54,12 @@ def mark_planning(brief):
     return None if worked else refused(f"it {problem}. Nothing was changed")
 
 
-def body_of(brief_url, plan, together, after):
-    """Write a task's body: the link to its brief, the plan, and the section on its final eval when one is asked for."""
-    body = f"Brief: {brief_url}\n\n{plan}\n"
-    return eval_order.put(body, together, after) if together or after else body
+def body_of(brief_url, plan):
+    """Write a task's body: the link to its brief, then the plan."""
+    return f"Brief: {brief_url}\n\n{plan}\n"
 
 
-def adopt(address, brief_url, brief, plan, together=(), after=()):
+def adopt(address, brief_url, brief, plan):
     """Turn an existing issue into a task of a brief. Return the exit code."""
     found = re.fullmatch(ISSUE, address)
     if not found:
@@ -92,11 +86,7 @@ def adopt(address, brief_url, brief, plan, together=(), after=()):
         return refused(f"{name} already carries {sorted(labels & set(planned))[0]}, so it is a task already. Edit its body to change the plan.")
     if under and under != parent:
         return refused(f"{name} is under {under}, not under this brief")
-    if together or after:
-        problem, together, after = eval_order.checked(parent, name, together, after)
-        if problem:
-            return refused(problem)
-    path, body = f"repos/{repo}/issues/{number}", body_of(brief_url, plan, together, after)
+    path, body = f"repos/{repo}/issues/{number}", body_of(brief_url, plan)
     if mark_planning(brief):
         return 1
     was, kept = (issue.get("body") or "").replace("\r\n", "\n").strip(), False
@@ -136,10 +126,6 @@ def main():
     parser.add_argument("--title", help="the new task's title")
     parser.add_argument("--adopt", help="the address of an existing issue to make the task, in place of --repo and --title")
     parser.add_argument("--plan", required=True, help="a file that holds the plan")
-    parser.add_argument("--evaluated-with", action="append", default=[], metavar="TASK",
-                        help="a task of the same brief to evaluate together with this one, as tools/task/order.py says")
-    parser.add_argument("--merges-after", action="append", default=[], metavar="TASK",
-                        help="a task of the same brief whose pull request has to merge before this one's final eval")
     asked = parser.parse_args()
     brief = re.fullmatch(ISSUE, asked.brief.strip())
     if not brief:
@@ -150,16 +136,11 @@ def main():
     if not plan:
         return refused(f"{asked.plan} is empty")
     if asked.adopt:
-        return adopt(asked.adopt.strip(), asked.brief.strip(), brief, plan, asked.evaluated_with, asked.merges_after)
-    together, after = asked.evaluated_with, asked.merges_after
-    if together or after:
-        problem, together, after = eval_order.checked(f"{brief.group(1)}#{brief.group(2)}", "the new task", together, after)
-        if problem:
-            return refused(problem)
+        return adopt(asked.adopt.strip(), asked.brief.strip(), brief, plan)
     if mark_planning(brief):
         return 1
     made = gh(f"open a task in {asked.repo}", f"repos/{asked.repo}/issues", method="POST",
-              fields=[("title", asked.title), ("body", body_of(asked.brief.strip(), plan, together, after)), ("labels[]", READY)])
+              fields=[("title", asked.title), ("body", body_of(asked.brief.strip(), plan)), ("labels[]", READY)])
     print(made["html_url"])
     worked, problem = act(f"put the task under its brief, {brief.group(1)}#{brief.group(2)}",
                           f"repos/{brief.group(1)}/issues/{brief.group(2)}/sub_issues", fields=[("sub_issue_id", str(made["id"]))],

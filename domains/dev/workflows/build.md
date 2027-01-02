@@ -44,8 +44,8 @@ A label change is what starts the next run. [The lead's tool](../../../tools/lea
 | `agent-pr-ready` | A pull request | Builder | The build reviewer's code review |
 | `agent-pr-changes-requested` | A pull request | Build reviewer, a founder with `/changes`, the builder when it hands its task back, or the lead's tool when both seats signed and a check failed, or when the description names no task | The builder's fix round |
 | `agent-pr-signed-off-claude`, `agent-pr-signed-off-gemini` | A pull request | The build reviewer in that seat | The first starts the second seat's review |
-| `agent-pr-signed-off` | A pull request | The lead's tool, once both seats have signed, every check on the latest commit has passed and no review thread is open | The evaluator's eval, once every pull request of the eval has it. The builder's final eval for a pull request no eval issue covers |
-| `agent-pr-eval-passed`, `agent-pr-eval-skipped` | A pull request | Evaluator, with `tools/eval/verdict.py`. The builder, in the old flow | Nothing. Either tells a founder the pull request is ready to approve |
+| `agent-pr-signed-off` | A pull request | The lead's tool, once both seats have signed, every check on the latest commit has passed and no review thread is open | The evaluator's eval, once every pull request of the eval has it |
+| `agent-pr-eval-passed`, `agent-pr-eval-skipped` | A pull request | Evaluator, with `tools/eval/verdict.py` | Nothing. Either tells a founder the pull request is ready to approve |
 | `agent-pr-approved` | A pull request | A founder | Nothing. A founder merges it |
 | `agent-brief-accepted` | A brief | Feature owner, after its check of what shipped | The lead's tool closes the brief |
 | `agent-needs-human-input` | A brief, a task or a pull request | Any role, with `tools/ask/founder.py` | Nothing. It holds the whole piece of work until a founder comments `/answer` |
@@ -64,7 +64,6 @@ A brief and its plan are separate issues. The brief says what is wanted and why.
 - **A task is a sub-issue of its brief.** That link is how anyone gets from the plan back to the brief. A task's body opens with a link to its brief.
 - **The planner opens a task with a tool**, which sets all of that: `python3 agent-hq/tools/task/open.py --brief BRIEF_URL --repo OWNER/REPO --title TITLE --plan FILE`.
 - **The evals say how the pull requests are evaluated.** Each eval issue names its group, the tasks whose pull requests go on staging together, and the tasks that have to merge first. [The eval issue](#the-eval-issue) below has the rest.
-- **Briefs planned before eval issues existed** say it in each task instead: a section of the task's body headed "Final eval order", which `tools/task/open.py --evaluated-with` and `--merges-after` write and `tools/task/order.py` changes. The lead's tool holds each of their final evals by it, as [its README](../../../tools/lead/README.md#the-final-eval-order) says, and the builder runs them.
 - **A brief may already have issues under it.** A founder often writes a brief with one issue for each repo. That holds nothing back, and nobody unlinks them. The planner adopts each one that is one pull request's worth of the work, with `--adopt ISSUE_URL` in place of `--repo` and `--title`. The issue becomes the task. Its own text is kept in a comment on it, and the plan becomes its body.
 - **A plan label is what makes a sub-issue a task.** The lead's tool counts a brief as planned once an issue under it carries `agent-plan-ready`, `agent-plan-changes-requested` or `agent-build-ready`, open or closed, and the brief doesn't carry `agent-planning`. Until then the planner is started on it.
 - **The planner says when every task is open.** `open.py` labels the brief `agent-planning` before it writes a task, and the planner's last step, `tools/task/planned.py`, takes it off. A planner that stops half way leaves the label on, so the lead starts it again to open the rest.
@@ -148,7 +147,7 @@ An eval issue holds the final eval of a group of pull requests: what is evaluate
 - **The group moves together.** A pull request of the group that loses its result, because a new commit took its sign-offs off, takes the result off the others too, and the eval runs again once every one is signed off. One a founder has approved keeps its labels, and the lead tells the founders once that its eval no longer covers its partner's current commit.
 - **The lead closes the eval issue** once every pull request it covers has merged. A brief counts it as shipped when it is closed as completed.
 - **Every task of the brief is in one eval.** A pull request whose brief has an eval issue that doesn't name its task waits until the planner adds it.
-- **A pull request with no eval issue under its brief** is evaluated as before, by the builder, with the "Final eval order" sections. That is the old flow, for the briefs planned before eval issues existed, and it goes once none is open.
+- **A pull request whose task no eval issue names** isn't evaluated. The lead lists it under Problems until the planner adds its task to an eval.
 
 ## Repos that work on a branch
 

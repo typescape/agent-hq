@@ -63,7 +63,7 @@ The lead starts this once every task under the brief is closed by a merged pull 
 The check reads what is written. It doesn't run the product, build anything or run a test again: the reviews and the final evals did that.
 
 1. Read the brief, and list its acceptance criteria and what it puts out of scope.
-2. Read what shipped. For each task under the brief, read its plan, the pull request that closed it, and the evidence in that pull request's description. Then read the final eval: for a brief with eval issues, each eval issue's latest results comment, which its verdict line links. For a brief planned before eval issues existed, each pull request's comment headed "Final eval". `gh api repos/OWNER/REPO/issues/NUMBER/sub_issues` lists the tasks and the eval issues, which carry `agent-eval`, and each task's page names the pull request that closed it.
+2. Read what shipped. For each task under the brief, read its plan, the pull request that closed it, and the evidence in that pull request's description. Then read the final eval: each eval issue's latest results comment, which its verdict line links. `gh api repos/OWNER/REPO/issues/NUMBER/sub_issues` lists the tasks and the eval issues, which carry `agent-eval`, and each task's page names the pull request that closed it.
 3. Mark each criterion **met**, **not met** or **not shown**, with a link to what shows it. A criterion the final eval left unproven is not shown.
 4. Post one comment on the brief headed "Acceptance", with the criteria as a table: the criterion, the mark, the link.
 5. If every criterion is met, add `agent-brief-accepted` to the brief. The lead closes the brief and names the merged pull requests.

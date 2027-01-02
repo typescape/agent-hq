@@ -13,7 +13,6 @@ It did not write the plan. It reads it cold, which tests that the plan stands on
 - **The build.** The whole feature on a feature branch, built against the locked contracts, with a pull request per repo.
 - **The proof.** Each piece is shown to work on the real artifact before the pull request opens.
 - **The fixes** that come out of review.
-- **The final eval of older work.** A pull request whose task no eval issue names is exercised on the real product once both build reviewers have signed off, as before. That covers the briefs planned before eval issues existed, and goes once none is open. Every other eval is the evaluator's: the builder no longer grades its own work.
 - **The merge,** once the pull request is approved. This is paused: a founder merges by hand for now.
 
 ## How it works
@@ -37,7 +36,6 @@ It did not write the plan. It reads it cold, which tests that the plan stands on
 | Build | A task gets the `agent-build-ready` label | Builds it, proves it, and opens a pull request that shows the evidence, labelled `agent-pr-ready`. | The pull request is open |
 | Fix | A pull request gets `agent-pr-changes-requested` | Fixes what the review named, replies in each finding's review thread and resolves the ones it fixed. When the lead's tool sent it back because the description names no task, adds the `Closes` line and changes nothing else. | The fixes are pushed |
 | Resolve threads | Both build reviewers have signed off and a review thread is still open | Answers each open thread and resolves it, without changing code. A thread that needs a code change goes to a fix round. | Every open thread has its reply |
-| Final eval | A pull request whose task no eval issue names has both sign-offs and no final eval yet. The old flow, for briefs planned before eval issues existed | Exercises the change on the real product and records it: for a feature, the conditions it needs and then the feature in use. For a fix, the failure and then the fix. Runs every acceptance criterion that needed the live product. Posts the recording and the result on the pull request, as the skill's old flow says. | The pull request carries `agent-pr-eval-passed` or `agent-pr-eval-skipped`, or is back for a fix |
 | Merge | Paused. A founder merges approved pull requests by hand for now, and nothing starts this routine | Confirms both build reviewers' sign-offs cover the current head, then merges. | The pull request is merged, or it is back with the build reviewers |
 | Answer a question | A comment on one of its pull requests mentions `@hq-dev-agent` | Replies in one comment on the pull request. Answers a question from the task and the code. Makes a change the comment asks for when it is inside the task, pushes it, refreshes the evidence, and says what changed. Turns down, in the reply, anything outside the task. | The reply is posted |
 
@@ -53,7 +51,6 @@ Read a skill in full before you use it.
 | Build | [autonomous-run](skills/autonomous-run/SKILL.md), with a [work-log](../../../../company/skills/work-log/SKILL.md) |
 | Fix | [fix-round](skills/fix-round/SKILL.md) |
 | Resolve threads | "Resolve threads" in [fix-round](skills/fix-round/SKILL.md) |
-| Final eval, the old flow | [final-eval](../evaluator/skills/final-eval/SKILL.md), with [the evidence tools](../../../../tools/evidence/README.md) |
 | Merge | Step 5 of [verdict](../../skills/verdict/SKILL.md), to check the sign-off still covers the code |
 | You need to prove behaviour in the running app and the repo has no verification skill | [create-verification-skill](../../skills/create-verification-skill/SKILL.md), as part of that run |
 | The repo's verification skill is wrong or out of date | [maintain-verification-skill](../../skills/maintain-verification-skill/SKILL.md) |
@@ -65,7 +62,6 @@ Every change also clears the [definition of done](../../definition-of-done.md).
 | Decision | Level |
 | --- | --- |
 | How to build inside the locked contracts | Decides |
-| Whether a final eval in the old flow passed, failed or doesn't apply | Decides, and shows why. A founder sees the recording, or the reason for a skip, before approving. |
 | Change a locked contract | Not yours. Hand it back to the planner. |
 | Merge a pull request | Decides within limits. Only after a founder has set `agent-pr-approved`, and only when the build reviewer's sign-off covers the current head. |
 

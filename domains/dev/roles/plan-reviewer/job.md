@@ -18,7 +18,6 @@ It runs on the other vendor from the planner, so the check is independent.
   - A regression check missing where the four things a pass means, in [the eval skill](../evaluator/skills/final-eval/SKILL.md#what-a-pass-means), name something the change could break.
   - A wrong group: tasks whose changes only work together in different evals, a task the others need live that doesn't merge first, or a task of the brief in no eval.
   - A case that needs a comparison and doesn't ask for one, or evidence that wouldn't show its criteria.
-- **The final eval order, for a brief planned before eval issues existed.** Each task's section headed "Final eval order" names the tasks it is evaluated with and the tasks that merge before it. Check it against the plan as before: `python3 agent-hq/tools/task/order.py TASK_URL --show` prints it as the lead reads it. A wrong or missing order is a finding.
 - **Every criterion can be run by a role.** A case that needs live models or real data has to be provable by the evaluator, on staging, in the company's test account. One that only a founder could run is a finding.
 - **The lock.** A plan with no findings left gets the `agent-build-ready` label, and so does an eval with none. From then on its contracts and its cases are locked.
 

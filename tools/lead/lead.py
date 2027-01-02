@@ -223,8 +223,7 @@ def route_for(item, config):
             route.get("with_threads_to_answer") and not (item.get("threads") or {}).get("to_answer")) or (
             route.get("with_its_task") and not item.get("closes")) or (
             route.get("when_shipped") and not item.get("shipped")) or (
-            route.get("when_its_pulls_are_signed_off") and not item.get("eval_due")) or (
-            route.get("without_an_eval_issue") and item.get("eval"))
+            route.get("when_its_pulls_are_signed_off") and not item.get("eval_due"))
         if matches(item["labels"], route) and not held:
             return route
     return None
@@ -626,15 +625,12 @@ def check_problems(items, config):
         if (item.get("threads") or {}).get("state") == "unreadable":
             found.append((item, f"Its review threads can't be read, so it can't count as signed off. GitHub said: {item['threads']['said']}. "
                                 f"{threads_fix(item['repo'], config)}"))
-        if item.get("order_unread"):
-            found.append((item, f"Its final eval is held, because a task it depends on can't be read: {item['order_unread']}. "
-                                f"The lead reads GitHub as {config['roles']['lead']['acts_as']}, which has to be able to read every task of a brief."))
         if item.get("unlinked"):
             found.append((item, "Its description doesn't say which task it closes, so code review doesn't start. It was sent back to the builder once "
                                 "and came back without the line. Add `Closes` and the task to its description on GitHub."))
-        if item.get("order_lost"):
-            found.append((item, "Its section on how its final eval runs was there and is gone from its body, so every final eval of its brief "
-                                "is held. Have the planner set it again with tools/task/order.py, or comment /retry on it to go on without it."))
+        if item.get("eval_orphan"):
+            found.append((item, f"It is signed off, and no eval issue under its brief names its task {short_ref(item['closes'])}, so it isn't evaluated. "
+                                "Have the planner add the task to an eval with tools/eval/open.py."))
         if item.get("eval_unread"):
             found.append((item, f"Its group can't be read, so its pull requests wait and the evaluator isn't started: {item['eval_unread']}. "
                                 "Have the planner revise it with tools/eval/open.py --revise."))
@@ -1002,12 +998,9 @@ def obey_commands(items, comments, config):
             if rule and rule.get("retries"):
                 stuck = any(step["ref"] == ref and step["action"] == "stuck"
                             for step in decide(items, load_runs(), config, load_marks("retries.json")))
-                lost = item.pop("order_lost", None)
-                if lost:
-                    save_marks("orders.json", {key: mark for key, mark in load_marks("orders.json").items() if key != ref})
                 if stuck:
                     save_marks("retries.json", dict(load_marks("retries.json"), **{ref: stamp()}))
-                elif not lost:
+                else:
                     rule, problem = None, "Nothing here is stuck."
             elif rule:
                 worked, problem = (act(f"set labels on {ref}", f"repos/{repo}/issues/{comment['number']}/labels",
@@ -1125,14 +1118,8 @@ def short_ref(ref):
     return ref.split("/")[-1]
 
 
-def eval_route(item, config):
-    """Return the route's `with_its_work` rule when this pull request's next step is a final eval that waits for its work, or None."""
-    route = route_for(item, config) if item["is_pull_request"] else None
-    return route.get("with_its_work") if route else None
-
-
 def order_facts(ref, items):
-    """Return what is known of an issue named in a section, or None.
+    """Return what is known of an issue an eval issue names, or None.
 
     An open task in the list of open issues comes first. Then what this look
     read, and then a task read earlier as closed and shipped.
@@ -1141,81 +1128,19 @@ def order_facts(ref, items):
             or ORDERS["look"].get(ref) or ORDERS["read"].get(ref))
 
 
-def order_reach(pull, items):
-    """Walk the tasks a pull request's final eval depends on, from what is known now. Return eval_order.walk's (orders, group, after, missing).
+def note_eval_issues(items, config):
+    """Start a look afresh at the issues the eval issues name, then join each pull request to its eval.
 
-    Only the tasks named from the group are reached, so a brief costs nothing
-    beyond the list of open issues unless a named task is missing from it.
-    """
-    known = {ref_of(item): item["eval_order"] for item in items
-             if not item["is_pull_request"] and item.get("work") == pull.get("work") and "eval_order" in item}
-
-    def look(ref):
-        facts = order_facts(ref, items)
-        return (facts is not None, (facts or {}).get("eval_order"))
-
-    return eval_order.walk(pull.get("closes"), known, look)
-
-
-def note_lost_orders(items):
-    """Remember which open tasks carry a section on how their final eval runs, and mark each that carried one and has lost it.
-
-    A planner who rewrites a task's body from its plan can drop the section,
-    and a body with no section reads the same as one that never had it. So
-    the tool keeps, in `orders.json`, each open task of a brief seen with a
-    section. A task seen with one before and without one now gets
-    `order_lost`, which holds every final eval of its brief until the section
-    is back, or a founder comments /retry on the task to let it go. A task
-    that is no longer open is forgotten.
-    """
-    before = load_marks("orders.json")
-    marks = {}
-    for item in items:
-        item.pop("order_lost", None)
-        ref = ref_of(item)
-        if item["is_pull_request"] or item.get("work", ref) == ref:
-            continue
-        if "eval_order" in item:
-            marks[ref] = {"brief": item["work"]}
-        elif ref in before:
-            marks[ref] = before[ref]
-            item["order_lost"] = True
-    if marks != before:
-        save_marks("orders.json", marks)
-
-
-def note_eval_orders(items, config):
-    """Read the issues a waiting final eval depends on that the list of open issues doesn't hold, such as a task that merged first.
-
-    Only a pull request whose next step is a final eval is looked at, and only
-    when its brief declares how its final evals run. What a look reads is
-    kept for that look. A task read as closed as completed, with a section
-    that reads or none, is kept for as long as the tool runs, because nothing
-    about it can change what it holds. A task in the list of open issues is
-    never taken from what was kept, and is dropped from it. A read that fails
-    is tried again on the next look, and `order_unread` on the pull request
-    says why, for the panel.
+    What a look reads is kept for that look. A task read as closed as
+    completed is kept for as long as the tool runs, because nothing about it
+    can change what it holds. A task in the list of open issues is never taken
+    from what was kept, and is dropped from it.
     """
     ORDERS["look"].clear()
     for item in items:
         if not item["is_pull_request"]:
             ORDERS["read"].pop(ref_of(item), None)
-    note_lost_orders(items)
     note_evals(items, config)
-    for item in items:
-        item.pop("order_unread", None)
-        if not eval_route(item, config) or not item.get("closes") or not declared(item, items):
-            continue
-        tried = set()
-        while True:
-            missing = [ref for ref in order_reach(item, items)[3] if ref not in tried]
-            if not missing:
-                break
-            tried.add(missing[0])
-            look_up(missing[0])
-        unread = sorted(ref for ref in order_reach(item, items)[3] if ref in ORDERS["unread"])
-        if unread:
-            item["order_unread"] = f"{short_ref(unread[0])} can't be read. GitHub said: {ORDERS['unread'][unread[0]]}"
 
 
 def look_up(ref):
@@ -1230,11 +1155,9 @@ def look_up(ref):
         ORDERS["unread"][ref] = said
         return
     ORDERS["unread"].pop(ref, None)
-    read = eval_order.read(found.pop("body", None))
-    if read is not None:
-        found["eval_order"] = read
+    found.pop("body", None)
     ORDERS["look"][ref] = found
-    if found["state"] == "closed" and found.get("state_reason") == "completed" and "unreadable" not in (read or {}):
+    if found["state"] == "closed" and found.get("state_reason") == "completed":
         ORDERS["read"][ref] = found
 
 
@@ -1252,9 +1175,10 @@ def waits_for_its_eval(pull, rule):
 def note_evals(items, config):
     """Join each pull request to the eval issue that names its task, and mark each eval issue whose evaluator may start.
 
-    A pull request whose task an open eval issue names gets `eval`, and the
-    builder's old final eval doesn't start on it. One whose brief has an open
-    eval issue that doesn't name its task gets `eval_orphan`, which holds it.
+    A pull request whose task an open eval issue names gets `eval`. One that
+    is signed off and waits for its result, whose task no open eval issue
+    names, gets `eval_orphan`, which the panel lists as a problem: nothing
+    evaluates it until the planner adds its task to an eval.
     An eval issue gets `eval_due` once a pull request of a task it names is
     signed off and waits for its result, and `eval_hold` says what holds the
     run, as eval_issue_hold finds. `eval_unread` says why its group can't be
@@ -1265,11 +1189,10 @@ def note_evals(items, config):
     if not rule:
         return
     evals = [item for item in items if is_eval(item, config)]
-    by_task, with_evals = {}, set()
+    by_task = {}
     for found in evals:
         for key in ("eval_due", "eval_hold", "eval_unread"):
             found.pop(key, None)
-        with_evals.add(found.get("work"))
         group = found.get("eval_group")
         if group and "unreadable" not in group:
             for ref in group["tasks"]:
@@ -1280,7 +1203,7 @@ def note_evals(items, config):
         pull.pop("eval_orphan", None)
         if pull.get("closes") in by_task:
             pull["eval"] = by_task[pull["closes"]]
-        elif pull.get("work") in with_evals:
+        elif pull.get("closes") and waits_for_its_eval(pull, rule):
             pull["eval_orphan"] = True
     for found in evals:
         group = found.get("eval_group")
@@ -1337,10 +1260,10 @@ def named_wrongly(refs, items, brief, tool):
     for ref in refs:
         facts = order_facts(ref, items)
         if facts.get("is_pull_request"):
-            return f"{short_ref(ref)} is named in how this work's final evals run, but it is a pull request. Name the task it closes, with {tool}"
+            return f"{short_ref(ref)} is named in how this work's evals run, but it is a pull request. Name the task it closes, with {tool}"
         if facts.get("parent") != brief:
             parent = facts.get("parent")
-            return f"{short_ref(ref)} is named in how this work's final evals run, but it is under {short_ref(parent) if parent else 'no brief'}, not under {short_ref(brief)}"
+            return f"{short_ref(ref)} is named in how this work's evals run, but it is under {short_ref(parent) if parent else 'no brief'}, not under {short_ref(brief)}"
     return None
 
 
@@ -1369,45 +1292,6 @@ def after_held(refs, items, pulls, change):
             reason = (facts.get("state_reason") or "nothing").replace("_", " ")
             return f"{short_ref(ref)} has to merge first, but it was closed as {reason}, so it never will. {change}"
     return None
-
-
-def declared(pull, items):
-    """Say whether the brief of a pull request says how its final evals run: one of its open tasks has a section, or had one and lost it."""
-    return any("eval_order" in item or item.get("order_lost") for item in items if not item["is_pull_request"] and item.get("work") == pull.get("work"))
-
-
-def eval_hold(pull, items, config):
-    """Say what holds a pull request's final eval by the sections on how final evals run, or None when nothing does.
-
-    Every other task of its group needs an open pull request that carries the
-    labels `with_its_work` names, or has to be closed: shipped, or closed as
-    not planned. Every task the group merges after has to be closed as
-    completed. A section anywhere in the brief that can't be read, an issue
-    that couldn't be read, a pull request named in place of a task, a task
-    under another brief and an order that can't be met each hold it too, with
-    words that say so.
-    """
-    rule, brief = eval_route(pull, config), pull.get("work")
-    for item in items:
-        if item.get("order_lost") and item.get("work") == brief:
-            return (f"{short_ref(ref_of(item))} had a section on how its final eval runs and it is gone from its body. "
-                    f"Set it again with tools/task/order.py, or comment /retry on {short_ref(ref_of(item))} to go on without it")
-    orders, group, after, missing = order_reach(pull, items)
-    for ref in group + after + sorted(orders):
-        if "unreadable" in (orders.get(ref) or {}):
-            return (f"the section on how the final eval of {short_ref(ref)} runs can't be read: {orders[ref]['unreadable']}. "
-                    f"Set it again with tools/task/order.py")
-    for ref in missing:
-        return f"{short_ref(ref)} can't be read, so what it holds isn't known. GitHub said: {ORDERS['unread'].get(ref, 'nothing, because it was not read')}"
-    wrong = named_wrongly(group + after, items, brief, "tools/task/order.py")
-    if wrong:
-        return wrong
-    found = eval_order.conflict({ref: order for ref, order in orders.items() if "unreadable" not in order})
-    if found:
-        return f"the order can't be met, because {found}. Change it with tools/task/order.py"
-    pulls = [item for item in items if item["is_pull_request"] and item is not pull]
-    return (group_held(group[1:], items, pulls, rule, "is evaluated together with it")
-            or after_held(after, items, pulls, "Change the order with tools/task/order.py"))
 
 
 def settle_eval_results(items, config):
@@ -1500,34 +1384,6 @@ def close_finished_evals(items, config):
     return said
 
 
-def old_flow_lines(items, config):
-    """Say once, as a line to print, when no open brief uses the old final eval any more. Return the lines.
-
-    A brief uses it while it has an open task and no open eval issue, and
-    isn't still being planned. `old-flow.json` remembers the briefs seen using
-    it, so the line is said once the last of them stops, and never on a
-    machine that saw none.
-    """
-    rule = config.get("evals")
-    if not rule or not rule.get("old_flow_gone"):
-        return []
-    planned = set(config.get("planned_when_a_task_has") or [])
-    briefs = {ref_of(item) for item in items if BRIEF in item["labels"] and not item["is_pull_request"]
-              and config.get("still_planning") not in item["labels"]}
-    with_evals = {item.get("work") for item in items if is_eval(item, config)}
-    using = {item.get("work") for item in items if not item["is_pull_request"] and item.get("work") in briefs and item.get("work") != ref_of(item)
-             and planned & set(item["labels"]) and not is_eval(item, config)} - with_evals
-    mark = load_marks("old-flow.json")
-    if using:
-        if mark.get("using") != sorted(using):
-            save_marks("old-flow.json", {"using": sorted(using)})
-        return []
-    if not mark.get("using"):
-        return []
-    save_marks("old-flow.json", {"using": []})
-    return [rule["old_flow_gone"]]
-
-
 IN_LINE = {"since": {}}
 
 
@@ -1591,35 +1447,22 @@ def decide(items, runs, config, retries=None):
         else:
             continue
         alone = route.get("one_at_a_time") if route else None
-        together = route.get("with_its_work") if route else None
         waits = route.get("waits_for_its_task") if route else None
         task = by_ref.get(item.get("closes")) if waits else None
-        ordered = bool(together and item.get("closes") and declared(item, items))
-        held = eval_hold(item, items, config) if ordered else None
-        if route and route.get("when_its_pulls_are_signed_off"):
-            held = item.get("eval_hold")
-        elif route and route.get("without_an_eval_issue") and item.get("eval_orphan"):
-            held = (f"its brief has an eval issue, and none names its task {short_ref(item.get('closes') or '')}. "
-                    f"The planner adds the task to an eval with tools/eval/open.py --revise")
+        held = item.get("eval_hold") if route and route.get("when_its_pulls_are_signed_off") else None
         if config.get("only") and step["role"] not in config["only"]:
             step["action"], step["why"] = "off", "this role is switched off for now"
         elif any(run["ref"] == ref for run in live):
             step["action"], step["why"] = "running", "a run is already on it"
         elif any(run["role"] == step["role"] and origin_of(run.get("work") or "") == origin_of(work) for run in live):
             step["action"], step["why"] = "running", "this role's session for this work is busy"
-        elif held and route.get("when_its_pulls_are_signed_off"):
-            step["action"], step["why"], step["held"] = "queued", f"its eval waits: {held}", f"Eval waits: {held}"
         elif held:
-            step["action"], step["why"], step["held"] = "queued", f"its final eval waits: {held}", f"Final eval waits: {held}"
-        elif together and not ordered and not item.get("eval_orphan") and any(
-                other is not item and other["is_pull_request"] and other.get("work", "") == work and together["of"] in other["labels"]
-                and not all(label in other["labels"] for label in together["has"]) for other in items):
-            step["action"], step["why"] = "queued", "another pull request of this work is still in review, and they are evaluated together"
+            step["action"], step["why"], step["held"] = "queued", f"its eval waits: {held}", f"Eval waits: {held}"
         elif task and waits["of"] in task["labels"] and not all(label in task["labels"] for label in waits["has"]):
             step["action"], step["held"] = "queued", waits["why"]
             step["why"] = f"{waits['why'][0].lower()}{waits['why'][1:]}: {ref_of(task).split('/')[-1]} is not ready to build"
         elif alone and (alone in taken or any((run["role"], run["routine"]) in sharing[alone] for run in live)):
-            step["action"], step["why"] = "queued", "another final eval is running, and they share one staging"
+            step["action"], step["why"] = "queued", "another eval is running, and they share one staging"
         elif earlier >= config["tries_per_step"]:
             step["action"] = "stuck"
             step["why"] = (f"{earlier} runs in a row did not answer the comment" if step.get("asks")
@@ -1729,9 +1572,6 @@ def read_items(repos):
     by_ref = {item["work"]: item for item in items}
     for item in items:
         item["has_open_pull_request"] = (item["repo"], item["number"]) in closed_by_open
-        order = None if item["is_pull_request"] else eval_order.read(item["body"])
-        if order is not None:
-            item["eval_order"] = order
         if eval_issue.LABEL in item["labels"] and not item["is_pull_request"]:
             item["eval_group"] = eval_order.read(item["body"], eval_order.GROUP)
             item["eval_verdict"] = eval_issue.marked(item["body"], eval_issue.VERDICT)
@@ -2586,7 +2426,7 @@ def waiting(config):
     runs = load_runs()
     note_plans(items, config)
     note_shipped(items, config)
-    note_eval_orders(items, config)
+    note_eval_issues(items, config)
     settle_timed_runs(items, runs, config)
     note_the_line(items, config)
     SEEN["items"] = items
@@ -3171,42 +3011,6 @@ def wake_lead(decisions, config):
 
 
 UNREAD = {}
-SAID_ON_ORDER = {}
-
-
-def eval_order_lines(items, decisions, config):
-    """Return the lines to print about final evals and their order, each only once while it stays true.
-
-    One says that a task a final eval depends on can't be read. The other says
-    that a brief with several tasks, one of whose pull requests waits for its
-    final eval, declares no order, so its final evals follow only the pull
-    requests that are open. A third says that a task lost its section, which
-    holds every final eval of its brief.
-    """
-    lines, now_true = [], {}
-    by_ref = {ref_of(item): item for item in items}
-    for step in decisions:
-        item = by_ref.get(step["ref"])
-        if not item or not eval_route(item, config):
-            continue
-        if item.get("order_unread"):
-            now_true[step["ref"]] = f"{step['ref']}: its final eval is held, because {item['order_unread']}"
-        brief = by_ref.get(item.get("work"))
-        if brief and not declared(item, items) and brief.get("sub_issues", 0) >= 2 and not item.get("eval_orphan"):
-            now_true[ref_of(brief)] = (f"{ref_of(brief)} has {brief['sub_issues']} tasks and says nothing about how their final evals run, so a final eval "
-                                       f"waits only for the pull requests of the work that are open now. tools/task/order.py sets the order")
-    for item in items:
-        if item.get("order_lost"):
-            now_true[ref_of(item)] = (f"{ref_of(item)} had a section on how its final eval runs and it is gone from its body, so every final eval of "
-                                      f"{item['work']} is held. Set it again with tools/task/order.py, or a founder comments /retry on it")
-    for key, line in now_true.items():
-        if SAID_ON_ORDER.get(key) != line:
-            lines.append(line)
-    SAID_ON_ORDER.clear()
-    SAID_ON_ORDER.update(now_true)
-    return lines
-
-
 def look_once(arguments, config):
     """Take one full look, obey new commands, start every run that is due, and wake the lead only for trouble.
 
@@ -3245,7 +3049,7 @@ def look_once(arguments, config):
             note_questions(items, config)
             runs = load_runs()
             note_plans(items, config, again=True)
-            note_eval_orders(items, config)
+            note_eval_issues(items, config)
             decisions = decide(items, runs, config, load_marks("retries.json"))
         for step in decisions:
             if step["action"] == "start":
@@ -3261,8 +3065,6 @@ def look_once(arguments, config):
             print(f"{stamp()} {ref}: the issues under it can't be read, so the planner isn't started on it. GitHub said: {why}", flush=True)
     UNREAD.clear()
     UNREAD.update(unread)
-    for line in eval_order_lines(items, decisions, config) + old_flow_lines(items, config):
-        print(f"{stamp()} {line}", flush=True)
     write_state(config)
     run_mirror(config)
     close_finished_terminals(config)

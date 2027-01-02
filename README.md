@@ -117,7 +117,7 @@ flowchart TD
   class SHIPPED,BCLOSED,TCLOSED,ECLOSED done
 ```
 
-White boxes wait for a founder. Red boxes are a send-back. Green boxes are done. A pull request whose task no eval issue names, such as one of a brief planned before eval issues existed, goes from "Signed off" to "Eval done" by the builder's "Final eval" instead, as before. Two holds cut across every lane and aren't drawn:
+White boxes wait for a founder. Red boxes are a send-back. Green boxes are done. Two holds cut across every lane and aren't drawn:
 
 - **A question for a founder.** Any role can ask with [`tools/ask/founder.py`](tools/ask/founder.py), which adds `agent-needs-human-input`. Nothing starts on any part of that piece of work until a founder comments `/answer`.
 - **A proposed rejection.** A role that thinks an item shouldn't be done adds `agent-rejection-proposed` with its reason. A founder comments `/reject`, which closes it as not planned, or `/keep`.
@@ -139,7 +139,6 @@ White boxes wait for a founder. Red boxes are a send-back. Green boxes are done.
 | A pull request with Claude's sign-off | Build reviewer, Gemini: Code review | `agent-pr-signed-off-gemini` or `agent-pr-changes-requested` |
 | Both sign-offs and an open review thread | Builder: Resolve threads | Answers and resolves the threads |
 | A locked eval issue whose every pull request has `agent-pr-signed-off`, and whose "Runs after" tasks have merged | Evaluator: Evaluate | A results comment on the eval issue, its verdict line, and `agent-pr-eval-passed`, `agent-pr-eval-skipped` or `agent-pr-changes-requested` on each pull request |
-| `agent-pr-signed-off`, on a pull request whose task no eval issue names | Builder: Final eval, the old flow | `agent-pr-eval-passed`, `agent-pr-eval-skipped` or `agent-pr-changes-requested` |
 | `agent-pr-changes-requested` | Builder: Fix | Removes `agent-pr-changes-requested` |
 | A brief whose every task has shipped | Feature owner: Accept | `agent-brief-accepted`, or a question for a founder |
 | A comment that mentions `@hq-agent` or `@hq-dev-agent` | The role that the item's labels name: Answer a question | A reply |
@@ -149,9 +148,10 @@ White boxes wait for a founder. Red boxes are a send-back. Green boxes are done.
 - **Sets `agent-pr-signed-off`** once both seats have signed, the checks on the latest commit have passed and no review thread is open. A failed check sends the pull request back with `agent-pr-changes-requested`, once per commit.
 - **Clears every sign-off** when a pull request is sent back, so both seats review again after the fix.
 - **Holds code review** on a pull request that doesn't say `Closes` and its task, and sends it back once to have the line added.
-- **Holds an eval** until every pull request of its group is signed off, and until the tasks it runs after have merged. The eval issue names the group, as [`tools/eval/show.py`](tools/eval/show.py) prints it. In the old flow, a task's group and order are a section of its body, set with [`tools/task/order.py`](tools/task/order.py).
+- **Holds an eval** until every pull request of its group is signed off, and until the tasks it runs after have merged. The eval issue names the group, as [`tools/eval/show.py`](tools/eval/show.py) prints it.
 - **Keeps a group's result together.** When a pull request of an eval loses its result, for a new commit or a fix, the others lose theirs, and the eval runs again. An approved one keeps its approval, and the panel says its eval no longer covers its partner.
-- **Runs one eval at a time**, the evaluator's and the builder's old ones alike, because they share staging.
+- **Runs one eval at a time**, because evals share staging.
+- **Lists a signed-off pull request that no eval covers** under Problems, because nothing evaluates it until the planner adds its task to an eval.
 - **Closes an eval issue** once every pull request it covers has merged.
 - **Closes a task** after its pull request merges, if the merge didn't.
 - **Starts the feature owner's Accept** once every task of a brief has shipped, and **closes the brief** once it carries `agent-brief-accepted`. A brief with a task closed as not planned or by hand, an issue the planner left out, or a brief a person reopened, is left open for a person and listed under "Waiting on you".
