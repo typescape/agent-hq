@@ -41,7 +41,7 @@ elif method == "POST" and path.endswith("/issues"):
 else:
     print("{}")
 """
-BRIEF = "https://github.com/your-org/product-app/issues/1164"
+BRIEF = "https://github.com/your-org/product-app/issues/1150"
 APP, WEB, API = "your-org/product-app#1103", "your-org/product-web#273", "your-org/product-api#571"
 EVAL = "https://github.com/your-org/product-app/issues/1301"
 PLAN = """## What is evaluated
@@ -169,7 +169,7 @@ class Tools(unittest.TestCase):
         self.folder.cleanup()
 
     def run_tool(self, name, *arguments):
-        answers = dict({"repos/your-org/product-app/issues/1164/sub_issues": self.under}, **self.answers)
+        answers = dict({"repos/your-org/product-app/issues/1150/sub_issues": self.under}, **self.answers)
         (self.root / "answers.json").write_text(json.dumps(answers))
         env = dict(os.environ, PATH=f"{self.root}:{os.environ['PATH']}", FAKE=str(self.root))
         return subprocess.run([sys.executable, str(HERE / name), *arguments], capture_output=True, text=True, env=env)
@@ -189,8 +189,8 @@ class Tools(unittest.TestCase):
         done = self.open()
         self.assertEqual((done.returncode, done.stdout.strip()), (0, EVAL), done.stderr)
         writes = self.writes()
-        self.assertEqual([call[3] for call in writes], ["repos/your-org/product-app/issues/1164/labels", "repos/your-org/product-app/issues",
-                                                         "repos/your-org/product-app/issues/1164/sub_issues",
+        self.assertEqual([call[3] for call in writes], ["repos/your-org/product-app/issues/1150/labels", "repos/your-org/product-app/issues",
+                                                         "repos/your-org/product-app/issues/1150/sub_issues",
                                                          "repos/your-org/product-app/issues/1301/labels"])
         self.assertIn("labels[]=agent-planning", writes[0])
         made = writes[1]
@@ -210,7 +210,7 @@ class Tools(unittest.TestCase):
         (self.root / "plan.md").write_text(PLAN)
         cases = ((["--task", "your-org/product-web#280"], "isn't a task: it carries none of"),
                  (["--task", "your-org/product-app#1300"], "is an eval issue itself"),
-                 (["--task", "your-org/product-web#999"], "isn't under your-org/product-app#1164"),
+                 (["--task", "your-org/product-web#999"], "isn't under your-org/product-app#1150"),
                  (["--task", APP, "--runs-after", APP], "as a task of this eval and as one it runs after"),
                  (["--task", APP, "--task", APP], "named twice"),
                  (["--task", "the app task"], "isn't a task's address"))
@@ -257,7 +257,7 @@ class Tools(unittest.TestCase):
         body = body or eval_issue.put_marked(eval_issue.write(BRIEF, eval_issue.plan_of(PLAN), [APP], []), eval_issue.HISTORY, "- 2027-01-01. Passed.")
         self.answers["repos/your-org/product-app/issues/1301"] = {
             "number": 1301, "state": state, "title": "Eval: Renaming a list", "html_url": EVAL, "body": body,
-            "parent_issue_url": "https://api.github.com/repos/your-org/product-app/issues/1164", "labels": [{"name": name} for name in labels]}
+            "parent_issue_url": "https://api.github.com/repos/your-org/product-app/issues/1150", "labels": [{"name": name} for name in labels]}
         self.under[-1] = sub("your-org/product-app#1300", "agent-plan-ready", "agent-eval")
         self.under.append(sub("your-org/product-app#1301", "agent-eval", *labels, body=body, state=state))
 
@@ -331,7 +331,7 @@ class Runs(unittest.TestCase):
     def run_tool(self, name, *arguments):
         answers = {"repos/your-org/product-app/issues/1301": {
                        "number": 1301, "state": "closed" if getattr(self, "closed", False) else "open", "title": "Eval: T", "html_url": EVAL, "body": self.body,
-                       "parent_issue_url": "https://api.github.com/repos/your-org/product-app/issues/1164", "labels": [{"name": n} for n in self.labels]},
+                       "parent_issue_url": "https://api.github.com/repos/your-org/product-app/issues/1150", "labels": [{"name": n} for n in self.labels]},
                    "repos/your-org/product-app/pulls": [self.app_pr], "repos/your-org/product-api/pulls": [self.api_pr]}
         (self.root / "answers.json").write_text(json.dumps(answers))
         env = dict(os.environ, PATH=f"{self.root}:{os.environ['PATH']}", FAKE=str(self.root))

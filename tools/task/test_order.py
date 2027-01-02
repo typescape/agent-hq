@@ -30,7 +30,7 @@ elif (fake / "refuse").exists():
 else:
     print(json.dumps({"id": 900123, "number": 77, "html_url": "https://github.com/your-org/product-web/issues/77"}))
 """
-BRIEF = "https://github.com/your-org/product-app/issues/1164"
+BRIEF = "https://github.com/your-org/product-app/issues/1150"
 APP, WEB, API = "your-org/product-app#1103", "your-org/product-web#273", "your-org/product-api#571"
 
 
@@ -100,8 +100,8 @@ class Tools(unittest.TestCase):
 
     def save(self):
         answers = {f"repos/{ref.replace('#', '/issues/')}": issue for ref, issue in self.tasks.items()}
-        answers["repos/your-org/product-app/issues/1164/sub_issues"] = [issue for issue in self.tasks.values()
-                                                                            if issue["parent_issue_url"] and issue["parent_issue_url"].endswith("/1164")]
+        answers["repos/your-org/product-app/issues/1150/sub_issues"] = [issue for issue in self.tasks.values()
+                                                                            if issue["parent_issue_url"] and issue["parent_issue_url"].endswith("/1150")]
         (self.root / "answers.json").write_text(json.dumps(answers))
 
     def run_tool(self, name, *arguments):
@@ -136,7 +136,7 @@ class Tools(unittest.TestCase):
         self.assertEqual(self.run_tool("order.py", url_of(APP), "--show").stdout, "Evaluated together with: none\nMerges after: none\n")
 
     def test_show_prints_the_order_as_the_lead_reads_it_from_every_task_of_the_brief(self):
-        self.assertIn("No open task under your-org/product-app#1164 has a section", self.run_tool("order.py", url_of(WEB), "--show").stdout)
+        self.assertIn("No open task under your-org/product-app#1150 has a section", self.run_tool("order.py", url_of(WEB), "--show").stdout)
         self.tasks[APP]["body"] = eval_order.put(self.tasks[APP]["body"], [WEB], [API])
         self.save()
         self.assertEqual(self.run_tool("order.py", url_of(WEB), "--show").stdout,
@@ -165,7 +165,7 @@ class Tools(unittest.TestCase):
         self.tasks[WEB]["body"] = eval_order.put(self.tasks[WEB]["body"], [], [APP])
         self.save()
         for arguments, why in (
-                ([url_of(APP), "--evaluated-with", other], f"{other} isn't under your-org/product-app#1164"),
+                ([url_of(APP), "--evaluated-with", other], f"{other} isn't under your-org/product-app#1150"),
                 ([url_of(APP), "--evaluated-with", "your-org/product-web#281"], "isn't a task"),
                 ([url_of(APP), "--evaluated-with", "your-org/product-web#999"], "isn't under"),
                 ([url_of(APP), "--evaluated-with", APP], "can't name itself"),
@@ -212,7 +212,7 @@ class Tools(unittest.TestCase):
         done = self.run_tool("open.py", "--brief", BRIEF, "--repo", "your-org/product-web", "--title", "T", "--plan", str(self.root / "plan.md"),
                              "--merges-after", "your-org/product-web#999")
         self.assertEqual((done.returncode, self.writes()), (1, []))
-        self.assertIn("isn't under your-org/product-app#1164", done.stderr)
+        self.assertIn("isn't under your-org/product-app#1150", done.stderr)
 
 
 if __name__ == "__main__":

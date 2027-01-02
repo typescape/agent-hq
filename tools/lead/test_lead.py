@@ -245,7 +245,7 @@ class Decisions(unittest.TestCase):
 
 
 APP, API = "your-org/product-app", "your-org/product-api"
-WORK = f"{APP}#1164"
+WORK = f"{APP}#1150"
 SIGNED = ("agent-pr-ready", "agent-pr-signed-off-claude", "agent-pr-signed-off-gemini", "agent-pr-signed-off")
 
 
@@ -276,7 +276,7 @@ class EvalOrders(unittest.TestCase):
         lead.SAID_ON_ORDER.clear()
         self.addCleanup(lambda: (lead.ORDERS.update(read={}, unread={}), lead.SAID_ON_ORDER.clear()))
         lead.issue_facts = self.issue_facts
-        self.brief = dict(item(1164, "agent-brief", "agent-task-approved"), repo=APP, work=WORK, sub_issues=3)
+        self.brief = dict(item(1150, "agent-brief", "agent-task-approved"), repo=APP, work=WORK, sub_issues=3)
         self.app_task = task_of(APP, 1103, together=[f"{REPO}#273"], after=[])
         self.web_task = task_of(REPO, 273, together=[], after=[])
         self.api_task = task_of(API, 571)
@@ -414,7 +414,7 @@ class EvalOrders(unittest.TestCase):
         other = task_of(REPO, 280, parent=f"{APP}#1300")
         cases = [
             ({"with": [f"{REPO}#280"], "after": []}, None,
-             "product-web#280 is named in how this work's final evals run, but it is under product-app#1300, not under product-app#1164"),
+             "product-web#280 is named in how this work's final evals run, but it is under product-app#1300, not under product-app#1150"),
             ({"with": [f"{REPO}#273"], "after": []}, {"with": [], "after": [f"{APP}#1103"]},
              "the order can't be met, because product-web#273 is evaluated together with your-org/product-app#1103, and also has to merge after it. Change it with tools/task/order.py"
              .replace("product-web#273 is", "your-org/product-web#273 is")),
@@ -558,7 +558,7 @@ class EvalOrders(unittest.TestCase):
         live = [ended(next(ref for ref, step in steps.items() if step["action"] == "start"), "builder", "Final eval", [], lead.LIVE)]
         self.assertEqual(sorted(step["action"] for step in self.decide(items, live).values()), ["queued", "queued", "running"])
 
-    def test_a_brief_shaped_like_1164_evaluates_studio_and_admin_once_together_after_the_server_merges(self):
+    def test_a_brief_whose_app_and_web_parts_are_evaluated_once_together_after_the_api_merges(self):
         for task in (self.app_task, self.web_task):
             task["eval_order"]["after"] = [f"{API}#571"]
         api_pr = pull_of(API, 572, f"{API}#571", *SIGNED, "agent-pr-eval-skipped")
@@ -847,7 +847,7 @@ class Evals(unittest.TestCase):
         self.assertNotIn("eval_group", found[1411])
 
     def test_the_lead_says_once_when_the_last_brief_on_the_old_final_eval_stops_using_it(self):
-        old_brief = dict(item(1164, "agent-brief", "agent-task-approved"), repo=APP, work=WORK)
+        old_brief = dict(item(1150, "agent-brief", "agent-task-approved"), repo=APP, work=WORK)
         old_task = task_of(APP, 1103)
         new = [self.brief, self.app_task, self.eval]
         self.assertEqual(lead.old_flow_lines(new, CONFIG), [])

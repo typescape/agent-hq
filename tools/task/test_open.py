@@ -60,7 +60,7 @@ class Open(unittest.TestCase):
         (self.root / "calls").unlink()
         self.assertEqual(self.adopt().returncode, 1)
         self.assertEqual([call for call in self.calls(planning=True) if call.startswith("api -X P")],
-                         ["api -X POST repos/your-org/product-app/issues/1164/labels -f labels[]=agent-planning"])
+                         ["api -X POST repos/your-org/product-app/issues/1150/labels -f labels[]=agent-planning"])
 
     def test_it_opens_the_task_with_the_plan_and_puts_it_under_the_brief(self):
         done = self.run_tool("--brief", "https://github.com/your-org/product-app/issues/1120", "--repo", "your-org/product-web",
@@ -90,7 +90,7 @@ class Open(unittest.TestCase):
         self.assertEqual((done.returncode, self.calls()), (1, []))
         self.assertIn("is empty", done.stderr)
 
-    BRIEF = "https://github.com/your-org/product-app/issues/1164"
+    BRIEF = "https://github.com/your-org/product-app/issues/1150"
     THEIRS = "https://github.com/your-org/product-web/issues/273"
 
     def given(self, body="Sort rows on the settings page.", state="open", labels=(), parent=None, pull_request=False):
@@ -115,7 +115,7 @@ class Open(unittest.TestCase):
             f"api -X POST {web}/comments -f body=The planner made this issue a task of {self.BRIEF}, and the plan is now its body. "
             "This is the issue's text as it was before:",
             f"api -X PATCH {web} -f body=Brief: {self.BRIEF}",
-            "api -X POST repos/your-org/product-app/issues/1164/sub_issues -F sub_issue_id=900273",
+            "api -X POST repos/your-org/product-app/issues/1150/sub_issues -F sub_issue_id=900273",
             f"api -X POST {web}/labels -f labels[]=agent-plan-ready"])
         calls = self.calls()
         self.assertEqual(calls[0], f"api -X GET {web}")
@@ -124,7 +124,7 @@ class Open(unittest.TestCase):
         self.assertEqual(calls[calls.index(self.writes()[1]) + 1:][:4], ["", "## Plan", "", "Fetch the sound in one request."])
 
     def test_an_issue_already_under_the_brief_is_not_linked_again_and_an_empty_one_gets_no_comment(self):
-        self.given(body=None, parent="your-org/product-app/issues/1164")
+        self.given(body=None, parent="your-org/product-app/issues/1150")
         self.assertEqual(self.adopt().returncode, 0)
         self.assertEqual([call.split(" -f")[0] for call in self.writes()],
                          ["api -X PATCH repos/your-org/product-web/issues/273", "api -X POST repos/your-org/product-web/issues/273/labels"])

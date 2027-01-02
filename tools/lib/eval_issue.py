@@ -6,7 +6,7 @@ tool adds the link to the brief, the group block in "What is evaluated", and
 the marked lines under "Verdict" and "Run history", which tools/eval/verdict.py
 keeps up to date.
 
-    Brief: https://github.com/your-org/product-app/issues/1164
+    Brief: https://github.com/your-org/product-app/issues/1150
 
     ## Verdict
 
