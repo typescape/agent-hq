@@ -19,3 +19,4 @@ agent-pr-eval-passed	0e8a16	The final eval showed the change working on the real
 agent-pr-eval-skipped	fbca04	The final eval didn't apply or left something unproven. The reason is in a comment
 agent-brief-accepted	0e8a16	The feature owner checked what shipped and it meets the brief. The lead's tool closes the brief
 agent-pr-approved	39FF14	The PR created by an agent has been approved by a human.(Alternative to approving the PR)
+agent-eval	5319e7	An eval: its cases, pass criteria and results for a group of pull requests, under its brief

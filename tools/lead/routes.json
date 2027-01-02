@@ -1,6 +1,8 @@
 {
   "issue_routes": [
-    {"has": ["agent-build-ready"], "lacks": [], "without_open_pull_request": true,
+    {"has": ["agent-eval", "agent-build-ready"], "lacks": ["agent-plan-changes-requested"], "when_its_pulls_are_signed_off": true,
+     "one_at_a_time": "staging", "role": "evaluator", "routine": "Evaluate"},
+    {"has": ["agent-build-ready"], "lacks": ["agent-eval"], "without_open_pull_request": true,
      "role": "builder", "routine": "Build"},
     {"has": ["agent-plan-changes-requested"], "lacks": ["agent-build-ready"],
      "role": "planner", "routine": "Revise the plan"},
@@ -17,20 +19,18 @@
     {"has": ["agent-brief"], "lacks": ["agent-task", "agent-brief-changes-requested"],
      "role": "product-owner", "routine": "Review a brief"}
   ],
+  "evals": {"label": "agent-eval", "of": "agent-pr-ready", "signed": "agent-pr-signed-off", "results": ["agent-pr-eval-passed", "agent-pr-eval-skipped"],
+            "sent_back": "agent-pr-changes-requested", "settled_by": "agent-pr-approved"},
   "planned_when_a_task_has": ["agent-plan-ready", "agent-plan-changes-requested", "agent-build-ready"],
   "still_planning": "agent-planning",
   "pull_request_routes": [
     {"has": ["agent-pr-changes-requested"], "lacks": ["agent-pr-approved"],
      "role": "builder", "routine": "Fix",
      "waits_for_its_task": {"of": "agent-plan-ready", "has": ["agent-build-ready"], "why": "Waits for its task's plan"}},
-    {"has": ["agent-pr-ready", "agent-pr-signed-off"],
-     "lacks": ["agent-pr-changes-requested", "agent-pr-eval-passed", "agent-pr-eval-skipped", "agent-pr-approved"],
-     "role": "builder", "routine": "Final eval", "one_at_a_time": true,
-     "with_its_work": {"of": "agent-pr-ready", "has": ["agent-pr-signed-off"]}},
-    {"has": ["agent-pr-ready"], "lacks": ["agent-pr-changes-requested", "agent-pr-signed-off-claude", "agent-pr-approved"],
+    {"has": ["agent-pr-ready"], "lacks": ["agent-pr-changes-requested", "agent-pr-signed-off-claude", "agent-pr-signed-off", "agent-pr-approved"],
      "with_its_task": true, "role": "build-reviewer", "routine": "Code review"},
     {"has": ["agent-pr-ready", "agent-pr-signed-off-claude"],
-     "lacks": ["agent-pr-changes-requested", "agent-pr-signed-off-gemini", "agent-pr-approved"],
+     "lacks": ["agent-pr-changes-requested", "agent-pr-signed-off-gemini", "agent-pr-signed-off", "agent-pr-approved"],
      "with_its_task": true, "role": "build-reviewer-gemini", "routine": "Code review"},
     {"has": ["agent-pr-ready", "agent-pr-signed-off-claude", "agent-pr-signed-off-gemini"],
      "lacks": ["agent-pr-changes-requested", "agent-pr-signed-off", "agent-pr-approved"],
@@ -83,6 +83,9 @@
   "stages": {
     "brief": [["agent-rejection-proposed", "Proposed for rejection. Waits for you"], ["agent-needs-human-input", "A role asks you a question. Waits for your answer"], ["agent-brief-accepted", "Accepted. The lead's tool closes it"], ["agent-planning", "Being planned"], ["agent-task-approved", "In progress"], ["agent-task-up-next", "Waits for your approval"], ["agent-task", "Queued"],
               ["agent-brief-changes-requested", "Brief sent back"], ["agent-brief", "Brief in review"]],
+    "eval": [["agent-rejection-proposed", "Proposed for rejection. Waits for you"], ["agent-needs-human-input", "A role asks you a question. Waits for your answer"],
+             ["agent-plan-changes-requested", "Eval sent back"], ["agent-build-ready", "Eval locked. Runs once its pull requests are signed off"],
+             ["agent-plan-ready", "Eval in review"]],
     "task": [["agent-rejection-proposed", "Proposed for rejection. Waits for you"], ["agent-needs-human-input", "A role asks you a question. Waits for your answer"], ["agent-build-ready", "Building"], ["agent-plan-changes-requested", "Plan sent back"], ["agent-plan-ready", "Plan in review"]],
     "pull request": [["agent-needs-human-input", "A role asks you a question. Waits for your answer"],
                      ["agent-pr-approved", "Approved. Waits for a founder to merge"], ["agent-pr-eval-passed", "Final eval passed. Waits for your approval"],
@@ -125,6 +128,7 @@
     "planner": {"home": "domains/dev/roles/planner", "runs_on": "antigravity", "acts_as": "hq-dev-agent"},
     "plan-reviewer": {"home": "domains/dev/roles/plan-reviewer", "runs_on": "claude", "acts_as": "hq-agent"},
     "builder": {"home": "domains/dev/roles/builder", "runs_on": "antigravity", "acts_as": "hq-dev-agent"},
+    "evaluator": {"home": "domains/dev/roles/evaluator", "runs_on": "claude", "acts_as": "hq-agent"},
     "build-reviewer": {"home": "domains/dev/roles/build-reviewer", "runs_on": "claude", "acts_as": "hq-agent",
                        "label": "Build reviewer (Claude)", "told": "Your seat is Claude. Your sign-off label is agent-pr-signed-off-claude."},
     "build-reviewer-gemini": {"home": "domains/dev/roles/build-reviewer", "runs_on": "antigravity", "acts_as": "hq-agent",
@@ -149,7 +153,7 @@
      "while_any": [{"has": ["agent-brief"], "lacks": ["agent-task-approved"]}, {"has": ["agent-shape"], "lacks": []}]},
     {"roles": ["planner", "plan-reviewer"],
      "while_any": [{"has": ["agent-task-approved"], "lacks": [], "without_tasks": true}, {"has": ["agent-plan-ready"], "lacks": ["agent-build-ready"]}]},
-    {"roles": ["builder", "build-reviewer", "build-reviewer-gemini"],
+    {"roles": ["builder", "build-reviewer", "build-reviewer-gemini", "evaluator"],
      "while_any": [{"has": ["agent-build-ready"], "lacks": []}, {"has": ["agent-pr-ready"], "lacks": []}]}
   ],
   "again_prompt": [

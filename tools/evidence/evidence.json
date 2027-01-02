@@ -11,6 +11,7 @@
   "largest_file_mb": 8,
   "who": [
     "builder",
-    "build-reviewer"
+    "build-reviewer",
+    "evaluator"
   ]
 }

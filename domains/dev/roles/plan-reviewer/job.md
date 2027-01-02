@@ -12,15 +12,20 @@ It runs on the other vendor from the planner, so the check is independent.
 
 - **Plan review.** Attack the plan until its weak points are fixed. Run its prototypes and contracts. A finding counts only when a run proves it.
 - **The cold-read test.** Could someone with no memory of the discussion build from this plan?
-- **The final eval order.** When the brief has more than one task, each task's section headed "Final eval order" names the tasks it is evaluated with and the tasks that merge before it. Check it against the plan: tasks whose changes only work together share a group, a part that has no staging and that the others need live merges first, and nothing is missing. `python3 agent-hq/tools/task/order.py TASK_URL --show` prints it as the lead reads it. A wrong or missing order is a finding.
-- **Every criterion can be run by a role.** A criterion that needs live models or real data has to be provable in the final eval, on staging, in the company's test account. One that only a founder could run is a finding.
-- **The lock.** A plan with no findings left gets the `agent-build-ready` label. From then on its contracts are locked.
+- **The evals.** Each eval issue under the brief says how a group of pull requests is evaluated together. Review it with the tasks' plans, as one piece: read every eval of the brief when you review a task, and every task it covers when you review an eval. `python3 agent-hq/tools/eval/show.py EVAL_URL` prints it as the lead reads it. Each of these is a finding:
+  - A case with no pass criterion that can be seen.
+  - An acceptance criterion in the brief with no case.
+  - A regression check missing where the four things a pass means, in [the eval skill](../evaluator/skills/final-eval/SKILL.md#what-a-pass-means), name something the change could break.
+  - A wrong group: tasks whose changes only work together in different evals, a task the others need live that doesn't merge first, or a task of the brief in no eval.
+  - A case that needs a comparison and doesn't ask for one, or evidence that wouldn't show its criteria.
+- **Every criterion can be run by a role.** A case that needs live models or real data has to be provable by the evaluator, on staging, in the company's test account. One that only a founder could run is a finding.
+- **The lock.** A plan with no findings left gets the `agent-build-ready` label, and so does an eval with none. From then on its contracts and its cases are locked.
 
 ## Routines
 
 | Routine | Trigger | What it does | Ends when |
 | --- | --- | --- | --- |
-| Plan review | A task gets `agent-plan-ready`, or loses `agent-plan-changes-requested` after a revision | Reviews the plan in the task's body, and its contracts. Posts the findings on the task and sets `agent-plan-changes-requested`, or sets `agent-build-ready`. | The findings are posted, or the label is set |
+| Plan review | A task or an eval issue gets `agent-plan-ready`, or loses `agent-plan-changes-requested` after a revision | Reviews the plan in the task's body, and its contracts, or the eval issue against the brief and the plans of the tasks it covers. Posts the findings on that issue and sets `agent-plan-changes-requested`, or sets `agent-build-ready`. | The findings are posted, or the label is set |
 | Judge candidates | The planner posts arena candidates | Scores each against the rubric and recommends a base. | The scores are posted |
 
 Follow [the build workflow](../../workflows/build.md).
@@ -40,7 +45,7 @@ Read a skill in full before you use it.
 | Decision | Level |
 | --- | --- |
 | Post findings on a plan | Decides |
-| Set `agent-build-ready` | Decides |
+| Set `agent-build-ready` on a task or an eval issue | Decides |
 | Change the plan | Not yours. The planner revises it. |
 
 ## Access
@@ -57,5 +62,5 @@ It shares the HQ Dev environment, whose caller also allows `dev`. This job doesn
 
 ## Never
 
-- Edit the plan yourself.
+- Edit the plan or the eval yourself.
 - Report a finding you did not run.

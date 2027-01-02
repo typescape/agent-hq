@@ -11,7 +11,7 @@ HERE = pathlib.Path(__file__).resolve().parent
 spec = importlib.util.spec_from_file_location("hq_task_planned", HERE / "planned.py")
 tool = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(tool)
-BRIEF = "https://github.com/your-org/product-app/issues/1164"
+BRIEF = "https://github.com/your-org/product-app/issues/1150"
 
 
 class Planned(unittest.TestCase):
@@ -44,11 +44,11 @@ class Planned(unittest.TestCase):
 
     def test_it_takes_the_label_off_a_brief_with_a_task_under_it(self):
         code, said = self.run_tool(BRIEF)
-        self.assertEqual((code, self.calls), (0, [("DELETE", "repos/your-org/product-app/issues/1164/labels/agent-planning")]))
-        self.assertIn("your-org/product-app#1164 is planned, with 1 task under it", said)
+        self.assertEqual((code, self.calls), (0, [("DELETE", "repos/your-org/product-app/issues/1150/labels/agent-planning")]))
+        self.assertIn("your-org/product-app#1150 is planned, with 1 task under it", said)
 
     def test_it_refuses_a_brief_without_the_label_or_without_a_task_and_a_bad_address(self):
-        for change, arguments in (("label", [BRIEF]), ("tasks", [BRIEF]), (None, ["your-org/product-app#1164"]), (None, [])):
+        for change, arguments in (("label", [BRIEF]), ("tasks", [BRIEF]), (None, ["your-org/product-app#1150"]), (None, [])):
             self.stand_in()
             if change == "label":
                 self.labels.discard("agent-planning")

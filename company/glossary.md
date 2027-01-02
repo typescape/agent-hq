@@ -56,7 +56,10 @@ How several **Roles'** **Routines** connect to carry one kind of work from start
 ### What gets written
 
 **Final eval**:
-The builder's last step on a signed-off pull request: the change exercised on the real product and recorded working, before a founder approves.
+The last step on a group of signed-off pull requests: the change exercised on the real product and recorded working, before a founder approves. The evaluator runs it from an **Eval issue**.
+
+**Eval issue**:
+The GitHub issue under a brief that holds the **Final eval** of a group of pull requests: what is evaluated, each case with its pass criteria, the regression checks, and a results comment for each run. It carries `agent-eval`.
 
 **Capture**:
 Something rough a founder wrote down in Linear: a bug, an idea, a note. A founder tags it `agent-intake` when the company should look at it.

@@ -6,7 +6,7 @@ It started as the headquarters repo of one small company, with its company, prod
 
 ## How it works
 
-- **Work lives on GitHub.** A brief, each task under it and each pull request is a GitHub issue or pull request in one of the product repos in [`tools/repo-setup/repos.txt`](tools/repo-setup/repos.txt). The names there, product-api, product-web and product-app, are placeholders for your own.
+- **Work lives on GitHub.** A brief, each task and each eval under it, and each pull request is a GitHub issue or pull request in one of the product repos in [`tools/repo-setup/repos.txt`](tools/repo-setup/repos.txt). The names there, product-api, product-web and product-app, are placeholders for your own.
 - **Labels say where each item stands.** Every label starts with `agent-`, and each one means one stage. [`tools/repo-setup/labels.tsv`](tools/repo-setup/labels.tsv) lists them.
 - **The lead's tool moves the work.** [`tools/lead/lead.py up`](tools/lead/README.md) runs on one machine. Every few seconds it reads the labels in each repo, and when an item is waiting for a role, it starts that role's routine. [`tools/lead/routes.json`](tools/lead/routes.json) says which labels start which routine.
 - **Roles run on the founders' own subscriptions.** Claude roles run in Claude Code and Gemini roles in Google's agent, `agy`, each signed in as one of two GitHub accounts, named here `hq-agent` and `hq-dev-agent`. No model API is billed.
@@ -50,12 +50,19 @@ flowchart TD
     TCLOSED["Task closed"]
   end
 
+  subgraph EVAL["Eval, an issue under the brief, one per group of pull requests"]
+    EREV["Eval in review<br/>agent-eval, agent-plan-ready"]
+    EBACK["Eval sent back<br/>agent-plan-changes-requested"]
+    ELOCK["Eval locked<br/>agent-build-ready"]
+    ECLOSED["Eval closed"]
+  end
+
   subgraph PR["Pull request, saying Closes and its task"]
     CREV["Code review, Claude seat<br/>agent-pr-ready"]
     GREV["Code review, Gemini seat<br/>agent-pr-signed-off-claude"]
     BOTH["Both seats signed<br/>agent-pr-signed-off-gemini"]
     SIGNED["Signed off<br/>agent-pr-signed-off"]
-    EVALD["Final eval done<br/>agent-pr-eval-passed or -skipped"]
+    EVALD["Eval done<br/>agent-pr-eval-passed or -skipped"]
     PRAPPR["Approved<br/>agent-pr-approved"]
     FIX["Being fixed<br/>agent-pr-changes-requested"]
   end
@@ -69,6 +76,12 @@ flowchart TD
   UPNEXT -- "founder: /approve" --> APPROVED
   APPROVED -- "planner: Plan, opens or adopts each task" --> PLANNING
   PLANNING -- "planner: planned.py, every task is open" --> PLANREV
+  PLANNING -- "planner: Plan, opens each eval" --> EREV
+
+  EREV -- "plan reviewer: Plan review, sends it back" --> EBACK
+  EBACK -- "planner: Revise the plan" --> EREV
+  EREV -- "plan reviewer: Plan review, locks it" --> ELOCK
+  ELOCK -- "lead's tool: every pull request it covers merged" --> ECLOSED
 
   PLANREV -- "plan reviewer: Plan review, sends it back" --> PLANBACK
   PLANBACK -- "planner: Revise the plan" --> PLANREV
@@ -80,7 +93,7 @@ flowchart TD
   GREV -- "build reviewer, Gemini: signs" --> BOTH
   BOTH -- "builder: Resolve threads, if any is open" --> BOTH
   BOTH -- "lead's tool: checks passed, no thread open" --> SIGNED
-  SIGNED -- "builder: Final eval, on staging, with its group" --> EVALD
+  SIGNED -- "evaluator: Evaluate, on staging, once its eval is locked and the group is signed off" --> EVALD
   EVALD -- "founder: /approve" --> PRAPPR
   PRAPPR -- "founder: merges" --> TCLOSED
 
@@ -92,15 +105,16 @@ flowchart TD
   PRAPPR -- "founder: /changes" --> FIX
   FIX -- "builder: Fix, both seats review again" --> CREV
 
-  TCLOSED -- "lead's tool: every task of the brief closed" --> ACCEPT
+  TCLOSED -- "lead's tool: every task and eval of the brief closed" --> ACCEPT
+  ECLOSED --> ACCEPT
   ACCEPT -- "feature owner: Accept, every criterion met" --> ACCEPTED
   ACCEPT -- "something is missing: asks a founder" --> PLANNING
   ACCEPTED -- "lead's tool: closes the brief" --> BCLOSED
   BCLOSED -- "Linear mirror" --> SHIPPED
 
   class UPNEXT,EVALD,PRAPPR founder
-  class BACK,PLANBACK,FIX hold
-  class SHIPPED,BCLOSED,TCLOSED done
+  class BACK,PLANBACK,EBACK,FIX hold
+  class SHIPPED,BCLOSED,TCLOSED,ECLOSED done
 ```
 
 White boxes wait for a founder. Red boxes are a send-back. Green boxes are done. Two holds cut across every lane and aren't drawn:
@@ -117,14 +131,14 @@ White boxes wait for a founder. Red boxes are a send-back. Green boxes are done.
 | `agent-brief`, not yet queued or sent back | Product owner: Review a brief | `agent-task`, `agent-brief-changes-requested` or `agent-rejection-proposed` |
 | `agent-brief` and `agent-brief-changes-requested` | Feature owner: Revise a brief | Removes `agent-brief-changes-requested` |
 | A queued brief at the front of the order, with a free lane | Product owner: Clear the next | `agent-task-up-next` |
-| `agent-task-approved`, and no task with a plan under it, or `agent-planning` still on | Planner: Plan | `agent-planning` on the brief, then a task with `agent-plan-ready` for each pull request, then removes `agent-planning` |
-| A task with `agent-plan-ready` | Plan reviewer: Plan review | `agent-build-ready` or `agent-plan-changes-requested` |
-| A task with `agent-plan-changes-requested` | Planner: Revise the plan | Removes `agent-plan-changes-requested` |
-| A task with `agent-build-ready` and no open pull request | Builder: Build | A pull request with `agent-pr-ready` that says `Closes` and the task |
+| `agent-task-approved`, and no task with a plan under it, or `agent-planning` still on | Planner: Plan | `agent-planning` on the brief, then a task with `agent-plan-ready` for each pull request and an eval issue with `agent-eval` and `agent-plan-ready` for each group, then removes `agent-planning` |
+| A task or an eval issue with `agent-plan-ready` | Plan reviewer: Plan review, the evals with the tasks | `agent-build-ready`, which locks it, or `agent-plan-changes-requested` |
+| A task or an eval issue with `agent-plan-changes-requested` | Planner: Revise the plan | Removes `agent-plan-changes-requested` |
+| A task with `agent-build-ready` and no open pull request, and not an eval issue | Builder: Build | A pull request with `agent-pr-ready` that says `Closes` and the task |
 | A pull request with `agent-pr-ready` | Build reviewer, Claude: Code review | `agent-pr-signed-off-claude` or `agent-pr-changes-requested` |
 | A pull request with Claude's sign-off | Build reviewer, Gemini: Code review | `agent-pr-signed-off-gemini` or `agent-pr-changes-requested` |
 | Both sign-offs and an open review thread | Builder: Resolve threads | Answers and resolves the threads |
-| `agent-pr-signed-off` | Builder: Final eval | `agent-pr-eval-passed`, `agent-pr-eval-skipped` or `agent-pr-changes-requested` |
+| A locked eval issue whose every pull request has `agent-pr-signed-off`, and whose "Runs after" tasks have merged | Evaluator: Evaluate | A results comment on the eval issue, its verdict line, and `agent-pr-eval-passed`, `agent-pr-eval-skipped` or `agent-pr-changes-requested` on each pull request |
 | `agent-pr-changes-requested` | Builder: Fix | Removes `agent-pr-changes-requested` |
 | A brief whose every task has shipped | Feature owner: Accept | `agent-brief-accepted`, or a question for a founder |
 | A comment that mentions `@hq-agent` or `@hq-dev-agent` | The role that the item's labels name: Answer a question | A reply |
@@ -134,8 +148,11 @@ White boxes wait for a founder. Red boxes are a send-back. Green boxes are done.
 - **Sets `agent-pr-signed-off`** once both seats have signed, the checks on the latest commit have passed and no review thread is open. A failed check sends the pull request back with `agent-pr-changes-requested`, once per commit.
 - **Clears every sign-off** when a pull request is sent back, so both seats review again after the fix.
 - **Holds code review** on a pull request that doesn't say `Closes` and its task, and sends it back once to have the line added.
-- **Holds a final eval** until every other pull request of its group is signed off, and until the tasks it merges after have merged. A task's group and order are a section of its body, set with [`tools/task/order.py`](tools/task/order.py).
-- **Runs one final eval at a time**, because they share staging.
+- **Holds an eval** until every pull request of its group is signed off, and until the tasks it runs after have merged. The eval issue names the group, as [`tools/eval/show.py`](tools/eval/show.py) prints it.
+- **Keeps a group's result together.** When a pull request of an eval loses its result, for a new commit or a fix, the others lose theirs, and the eval runs again. An approved one keeps its approval, and the panel says its eval no longer covers its partner.
+- **Runs one eval at a time**, because evals share staging.
+- **Lists a signed-off pull request that no eval covers** under Problems, because nothing evaluates it until the planner adds its task to an eval.
+- **Closes an eval issue** once every pull request it covers has merged.
 - **Closes a task** after its pull request merges, if the merge didn't.
 - **Starts the feature owner's Accept** once every task of a brief has shipped, and **closes the brief** once it carries `agent-brief-accepted`. A brief with a task closed as not planned or by hand, an issue the planner left out, or a brief a person reopened, is left open for a person and listed under "Waiting on you".
 - **Ends the sessions of a closed brief**, and their space in Herdr.
@@ -146,11 +163,11 @@ White boxes wait for a founder. Red boxes are a send-back. Green boxes are done.
 | Founder | On | Does |
 | --- | --- | --- |
 | `/approve` | A brief with `agent-task-up-next` | Clears it to be planned |
-| `/approve`, or GitHub's Approve | A pull request after its final eval | Sets `agent-pr-approved` |
+| `/approve`, or GitHub's Approve | A pull request after its eval, once the eval issue is read | Sets `agent-pr-approved` |
 | Merges | An approved pull request | By hand, for now |
 | `/answer` | Anything with `agent-needs-human-input` | Answers a role's question, and the work goes on |
 | `/reject` or `/keep` | Anything with `agent-rejection-proposed` | Closes it as not planned, or keeps it |
-| `/changes`, or GitHub's Request changes | A task with a plan, or a pull request | Sends it back. On an approved pull request, the approval comes off |
+| `/changes`, or GitHub's Request changes | A task with a plan, an eval issue, or a pull request | Sends it back. On an approved pull request, the approval comes off |
 | `/retry` | A stuck step | Lets it run again |
 
 A mistyped command gets a reply naming the command it's close to.
@@ -161,7 +178,7 @@ A mistyped command gets a reply naming the command it's close to.
 - **Two tries for a step.** A step that ends twice with the same labels is stuck, and waits for its labels to change, for `/retry` or for `/answer`.
 - **Three runs at once.** More wait in order.
 - **Three review rounds.** A plan review or a code review that still has findings after its third round asks a founder.
-- **A pull request is evaluated on the real product.** The final eval stages it on staging, exercises it in the company's own test account on the product, and posts a recording on the pull request. A pull request with no staging gets `agent-pr-eval-skipped` with the reason.
+- **A pull request is evaluated on the real product, by a role that didn't write it.** The evaluator stages its group on staging, runs each case of its eval in the company's own test account on the product, and posts the results on the eval issue, case by case, with the recordings. A pull request with no staging gets `agent-pr-eval-skipped` with the reason.
 
 [The build workflow](domains/dev/workflows/build.md), [the brief workflow](domains/product/workflows/brief.md) and [the lead's README](tools/lead/README.md) have every rule in full.
 
@@ -194,6 +211,7 @@ Some skills are copied from other authors with their wording kept. Each one ends
 | Dev | [Plan reviewer](domains/dev/roles/plan-reviewer/job.md) | Claude | Checks the plan before anything is built |
 | Dev | [Builder](domains/dev/roles/builder/job.md) | Gemini | Builds what a reviewed plan describes and carries it to merged |
 | Dev | [Build reviewer](domains/dev/roles/build-reviewer/job.md) | Claude and Gemini | Checks the pull requests against the plan and on their merits. Two seats, one on each, and both sign off |
+| Dev | [Evaluator](domains/dev/roles/evaluator/job.md) | Claude | Runs each eval on staging and posts its results, case by case |
 | Dev | [DevOps](domains/dev/roles/devops/job.md) | Not started yet | Provisions and maintains the platform |
 | Dev | [On-call](domains/dev/roles/on-call/job.md) | Not started yet | Diagnoses alerts, failed runs and surprising results |
 
@@ -213,7 +231,7 @@ On a machine with this repo, `tools/setup` installs what's missing and saves eac
 
 ## What lives outside the repo
 
-A plan and its contracts are the body of a task, which is a GitHub issue in the product repo, under its brief. Pictures from reviews and final evals are kept in the evidence repo. The lead's record of runs and each role's sessions are under `~/.agent-hq` on the lead's machine.
+A plan and its contracts are the body of a task, which is a GitHub issue in the product repo, under its brief. An eval and its results are an eval issue and its comments, under the brief too. Pictures from reviews and evals are kept in the evidence repo. The lead's record of runs and each role's sessions are under `~/.agent-hq` on the lead's machine.
 
 Diary entries, lessons, work logs and the program manager's digests will live in a store with a searchable copy. That store isn't built yet. See [`AGENTS.md`](AGENTS.md) for what roles do until it is.
 
@@ -234,7 +252,7 @@ The names in this repo are placeholders. Replace them before you run anything.
 | `@your-org/founders` | [`.github/CODEOWNERS`](.github/CODEOWNERS) | Who reviews every change here |
 
 - **Keep the product repos private.** The lead's tool obeys a slash command from anyone who isn't one of the two agent accounts or an app. On a public repo, anyone could approve a pull request.
-- **The final eval needs your staging.** [The final eval skill](domains/dev/roles/builder/skills/final-eval/SKILL.md) stages pull requests on a `staging` branch and reads state the way each repo's verification skill says. Write those for your product first.
+- **The final eval needs your staging.** [The final eval skill](domains/dev/roles/evaluator/skills/final-eval/SKILL.md) stages pull requests on a `staging` branch and reads state the way each repo's verification skill says. Write those for your product first.
 
 ## Licence
 

@@ -72,10 +72,10 @@ There are two agent accounts, and every role acts as one of them. Each account h
 
 | File | Who acts as it | What is in it |
 | --- | --- | --- |
-| `hq-agent.env` | Lead, feature owner, product owner, plan reviewer, build reviewer | `GH_TOKEN` for `hq-agent` |
+| `hq-agent.env` | Lead, feature owner, product owner, plan reviewer, build reviewer, evaluator | `GH_TOKEN` for `hq-agent` |
 | `hq-dev-agent.env` | Planner, builder, and the Linear mirror | `GH_TOKEN` for `hq-dev-agent`, which can push code, and `LINEAR_API_KEY` for Dev Agent |
 
-The split follows who makes and who judges. The planner and the builder make the plan and the code as `hq-dev-agent`. Everyone who reviews their work acts as `hq-agent`, so a reviewer is never the account that wrote what it reviews.
+The split follows who makes and who judges. The planner and the builder make the plan and the code as `hq-dev-agent`. Everyone who reviews or evaluates their work acts as `hq-agent`, so a reviewer is never the account that wrote what it reviews.
 
 Each account has one token. A token's permissions cover every repo in it, and `hq-agent` needs to write files in the evidence repo to store pictures. So its token can write files in the product repos too. What keeps a reviewer from changing code today is its job file, which tells it not to. The stronger limit is the account's own role: with a triage role on the product repos and write on the evidence repo, GitHub itself would refuse the push. That isn't set up, and `setup`'s check of what a token may do would need to recognise that role first.
 
@@ -120,7 +120,7 @@ A role keeps one session for one piece of work: a brief, the tasks under it, and
 - **The folder is kept too.** Each session works in `sessions/<role>--<repo>-<number>` under the state folder, with its own copy of the repo. The copy is fetched once and left as the role had it.
 - **A session is told when its job has changed.** If the rules, the role's job file, its skills or its workflow have changed since its last turn, the prompt adds a line telling it to read them again.
 - **A later step gets a three-line prompt.** It names the routine, tells the role to read what is new, and links the task. The role already knows who it is, its rules and its branch. The full prompt is for a fresh start.
-- **A role keeps its terminal while it is in the loop.** `loops` in `routes.json` says which roles have a part in each phase: the product owner and the feature owner until the brief is approved for planning, the planner and the plan reviewer until every task's plan is passed, the builder and the build reviewers while a task is being built or a pull request is open. Its tab stays in Herdr for that whole phase, however long it sits quiet.
+- **A role keeps its terminal while it is in the loop.** `loops` in `routes.json` says which roles have a part in each phase: the product owner and the feature owner until the brief is approved for planning, the planner and the plan reviewer until every task's plan is passed, the builder, the build reviewers and the evaluator while a task is being built or a pull request is open. Its tab stays in Herdr for that whole phase, however long it sits quiet.
 - **Once out of the loop, a Claude role leaves.** Its terminal is closed after 10 quiet minutes. If it is needed again, the same conversation is resumed in a new terminal. Claude starts under a session ID the tool chooses (`--session-id`) and comes back with `--resume`.
 - **A brief shaped from a Linear card goes on in the card's session.** When a card's brief is posted with `linear.py brief`, the feature owner's session, and the card's space in Herdr, become the brief's. The product owner and everyone after join that same space.
 - **Google's agent keeps its terminal open** for as long as the work is open, in the loop or not. It only tells its conversation ID when it exits, so the tool can't resume it yet. If its terminal is lost, it starts fresh from what is written on the task.
@@ -177,10 +177,10 @@ The lead's agent uses three more:
 | A brief whose tasks have all shipped | `agent-brief-accepted` | Feature owner: Accept |
 | A task with `agent-plan-ready` | `agent-plan-changes-requested`, `agent-build-ready` | Plan reviewer: Plan review |
 | A task with `agent-plan-changes-requested` | `agent-build-ready` | Planner: Revise the plan |
-| A task with `agent-build-ready` | An open pull request that closes it | Builder: Build |
-| A pull request with `agent-pr-ready` that says which task it closes | `agent-pr-changes-requested`, `agent-pr-signed-off-claude`, `agent-pr-approved` | Build reviewer (Claude): Code review |
-| A pull request with `agent-pr-ready` and `agent-pr-signed-off-claude` that says which task it closes | `agent-pr-changes-requested`, `agent-pr-signed-off-gemini`, `agent-pr-approved` | Build reviewer (Gemini): Code review |
-| A pull request with `agent-pr-ready` and `agent-pr-signed-off` | `agent-pr-changes-requested`, `agent-pr-eval-passed`, `agent-pr-eval-skipped`, `agent-pr-approved` | Builder: Final eval, one at a time. Held until its group and the tasks it merges after are ready, as [the final eval order](#the-final-eval-order) says |
+| An eval issue with `agent-eval` and `agent-build-ready`, a pull request of one of its tasks that is signed off and has no result | `agent-plan-changes-requested` | Evaluator: Evaluate, one at a time. Held until its group and what it runs after are ready, as [the eval](#the-eval) says |
+| A task with `agent-build-ready` | An open pull request that closes it, `agent-eval` | Builder: Build |
+| A pull request with `agent-pr-ready` that says which task it closes | `agent-pr-changes-requested`, `agent-pr-signed-off-claude`, `agent-pr-signed-off`, `agent-pr-approved` | Build reviewer (Claude): Code review |
+| A pull request with `agent-pr-ready` and `agent-pr-signed-off-claude` that says which task it closes | `agent-pr-changes-requested`, `agent-pr-signed-off-gemini`, `agent-pr-signed-off`, `agent-pr-approved` | Build reviewer (Gemini): Code review |
 | A pull request with `agent-pr-ready` and both seats' sign-off labels, and a review thread for the builder to answer | `agent-pr-changes-requested`, `agent-pr-signed-off`, `agent-pr-approved` | Builder: Resolve threads |
 | A pull request with `agent-pr-changes-requested` | `agent-pr-approved` | Builder: Fix. Held while the task it closes is back in planning |
 | A pull request with `agent-pr-approved` | | Nobody. A founder merges it by hand, for now |
@@ -235,44 +235,20 @@ An agent's comment and an app's never count, so a role can't set itself going ag
 - **How soon it notices.** The tool looks again when a run ends, so the builder's answers are seen at once. A thread a person resolves on GitHub is seen at the next timed look, within five minutes, or at once with "Check now".
 - **The roles use** `python3 agent-hq/tools/threads/threads.py` to list, answer, resolve and reopen threads. `"threads": true` under `sign_off` in `routes.json` switches the hold on.
 
-**The final eval.** Once `agent-pr-signed-off` is on, the builder runs "Final eval" and sets `agent-pr-eval-passed` or `agent-pr-eval-skipped`. Only then is a founder asked to approve, and an approval given earlier waits for it. When a sign-off comes off, for a fix or a new commit, the eval's label comes off with it.
+### The eval
 
-- **One at a time, first come first served.** Final evals share one staging. The tool notes when each pull request became ready, in `line.json` under the state folder, and starts the one that has waited longest. The rest show as queued. The lead agent has no say in the order.
-- **A group is evaluated together.** The plan says which tasks' pull requests go on staging at once, and which tasks merge first, as [the next part](#the-final-eval-order) says. The builder stages the whole group in one run and posts the result on each pull request. A group that fails passes nothing: the pull request at fault goes to "Fix", the others lose any result label and keep their sign-offs, and their final eval waits until the one at fault is signed off again.
-- **Staging is held for as long as the run lasts.** The next eval starts when the run ends. The tool doesn't clean staging itself: the builder puts it back as the last step of an eval, and checks it is clean as the first step of the next, so an eval that broke off doesn't spoil the one after it.
+Once the pull requests of an eval are signed off, the evaluator runs "Evaluate" on the eval issue and sets `agent-pr-eval-passed` or `agent-pr-eval-skipped` on each, or sends the one at fault back. Only then is a founder asked to approve, and an approval given earlier waits for it. When a sign-off comes off, for a fix or a new commit, the eval's label comes off with it. `evals` in `routes.json` holds the rules below.
 
-### The final eval order
-
-Each task can carry a section in its body, headed "Final eval order", that names two lists of other tasks under the same brief. `tools/task/open.py` writes it when the planner gives `--evaluated-with TASK` or `--merges-after TASK`, and `tools/task/order.py` sets, changes or removes it later. `order.py TASK_URL --show` reads every task of the brief and prints the task's group and what it merges after as this tool works them out, including tasks that name it from their own side. The form is fixed, between two marker lines, so a role doesn't write it by hand:
-
-```
-<!-- eval-order: written by tools/task/order.py. Change it with that tool, not by hand. -->
-## Final eval order
-
-- Evaluated together with: your-org/product-web#273
-- Merges after: your-org/product-api#571
-<!-- /eval-order -->
-```
-
-A pull request's final eval is held, and shows as queued with the reason, until all of this is true:
-
-- **Every other task of its group has a signed-off pull request.** The group is the pull request's task and every task joined to it by "Evaluated together with", whoever names whom, so one side is enough. Each other open task needs an open pull request that carries `agent-pr-signed-off`, in whichever repo it is. A task with no pull request yet holds the eval. A task that has shipped, or was closed as not planned, holds nothing.
-- **Every task the group merges after has merged.** That task has to be closed as completed, which the tool does itself once its pull request merges. Until then the reason names it and its pull request. A task the group merges after that was closed any other way, as not planned or as a duplicate, holds the eval, with a reason that says it never will merge and that the order needs changing.
-- **The order can be met.** A task that is both in the group and has to merge after a task of it, and merges that wait for each other in a loop, hold the eval with a reason that names the tasks. So do a task named from another brief and a pull request named in place of a task. `order.py` refuses all of these before it writes, so they only come from editing the body by hand.
-- **Every section of the brief reads.** A section a hand edit broke, on any open task of the brief, holds every final eval of the brief. A broken section can't say whom it names, so a task with no section of its own would otherwise go ahead without the tasks that named it.
-- **No section has gone missing.** A planner who rewrites a task's body from its plan can drop the section, and a body without one reads the same as a body that never had one. So the tool remembers, in `orders.json` under the state folder, each open task it has seen with a section. A task that had one and has lost it holds every final eval of its brief. The tool prints that once, and the panel lists the task under Problems. The hold ends when the section is back, set with `tools/task/order.py`, or when a founder comments `/retry` on the task to go on without it. A task that closes is forgotten. The memory is on this machine, so a section lost while the lead was stopped, or before a move to another machine, isn't noticed.
-
-What else holds:
-
-- **One at a time.** A group's pull requests are all ready at once, and the one that has waited longest starts. The rest show as queued because they share one staging, and the builder's one run covers them.
-- **A task with no staging in a group** waits with the group, and the builder posts a skip on its pull request in the same run. A task the others need live belongs under "Merges after" instead.
-- **A brief whose tasks carry no section** is evaluated as before sections existed. A final eval waits only for the other pull requests of the work that are open and not yet signed off, and not for a task that has no pull request yet. When a brief with two or more tasks has a pull request waiting for its final eval, the tool prints once that the brief declares no order. Once any task of a brief carries a section, a task of that brief with none is evaluated by itself.
-
-What it reads:
-
-- **Nothing more for open tasks.** The sections and the pull requests come from the lists of open issues the tool already reads.
-- **One read for each task named that isn't in those lists**, such as a task that merged first and is closed. It is read only while a pull request of that brief waits for its final eval, and once in each look. A task read as closed as completed, with a section that reads or none, isn't read again while the tool runs, because nothing about it can change what it holds. Anything else is read again on the next look, so a reason fixed on GitHub is seen. A task that shows up in the list of open issues again is forgotten, and read afresh if it closes.
-- **A read that fails holds the eval.** The tool prints why once, the panel lists the pull request under Problems, and the next look reads it again.
+- **An eval issue names its group.** It is an issue under the brief that carries `agent-eval`, with a block in its body, written by [`tools/eval/open.py`](../eval/open.py), that names the tasks it covers and the tasks it runs after. A pull request is joined to its eval by the task it says it closes. [`tools/eval/show.py EVAL_URL`](../eval/show.py) prints it as this tool reads it.
+- **It starts once the group is ready.** A pull request of one of its tasks has to be signed off and without a result, so nothing starts before the build or after every one has its result. It is then held, and shows as queued with the reason, until every other task it names has a signed-off pull request, or is closed, and every task it runs after has closed as completed. A task it names that the list of open issues lacks, such as one that merged, is read once a look. One read as closed as completed isn't read again while the tool runs. A read that fails holds the eval with the reason, and the next look reads it again.
+- **It is reviewed and locked like a task.** `agent-plan-ready` starts the plan review, `agent-plan-changes-requested` and a founder's `/changes` send it to the planner, and `agent-build-ready` locks it. The builder's "Build" never starts on it.
+- **The group moves together.** When a pull request of an eval loses its result, because a new commit or a fix took its sign-offs off, the tool takes the result off the other pull requests of the eval too, and the eval runs again once every one is signed off. A pull request a founder has approved keeps its labels, because taking an approval off is a founder's call. The tool says once, and the panel lists under the founders' decisions, that its eval no longer covers the partner's current commit. `stale-evals.json` under the state folder remembers what was said. Nothing is taken off while a run is live on the eval issue, because the evaluator labels one pull request at a time.
+- **It is closed with its pull requests.** Once no pull request of its tasks is open and every task it names is closed, one at least as completed, the tool closes the eval issue as completed, as it closes a task.
+- **A pull request no eval covers waits.** A signed-off pull request whose task no open eval issue names isn't evaluated, and the panel lists it under Problems until the planner adds the task to an eval. An eval issue whose block a hand broke names nobody, so its pull requests wait too, and the panel lists the eval issue under Problems as well.
+- **The order can be met.** A task named by two evals of a brief, a task under another brief, a pull request named in place of a task, and evals whose "Runs after" tasks wait for each other in a loop each hold the eval, with a reason that names them. `open.py` refuses all of these before it writes, so they only come from editing the body by hand.
+- **One at a time, first come first served.** Evals share one staging, named by `one_at_a_time` on the evaluator's route. The tool notes when each became ready, in `line.json` under the state folder, and starts the one that has waited longest. The rest show as queued. The lead agent has no say in the order.
+- **Staging is held for as long as the run lasts.** The next eval starts when the run ends. The tool doesn't clean staging itself: the evaluator puts it back as the last step of an eval, and checks it is clean as the first step of the next, so an eval that broke off doesn't spoil the one after it.
+- **The panel shows each eval issue's stage** and the verdict line of its last run.
 
 A brief and its plan are separate issues. The planner gives each pull request the work needs a task, as a sub-issue of the brief, with [`tools/task/open.py`](../task/open.py). It opens a new issue, or adopts one a founder already put under the brief.
 
@@ -295,8 +271,8 @@ The tool closes a brief once all the work under it has shipped and the feature o
 
 A brief is closed when all of these are true:
 
-- **It has tasks, and each is closed as completed.** A task closed as not planned leaves the brief open for a person. A brief with no task under it is never closed, whatever is closed under it: an issue a founder put there and closed earlier is not its work.
-- **A merged pull request says it closes each task.** A task someone closed by hand, with no merged pull request, leaves the brief open.
+- **It has tasks, and each is closed as completed.** A task closed as not planned leaves the brief open for a person. An eval issue counts as one of its tasks, and ships when it is closed as completed, which the tool does once its pull requests have merged. A brief with no task under it is never closed, whatever is closed under it: an issue a founder put there and closed earlier is not its work.
+- **A merged pull request says it closes each task.** A task someone closed by hand, with no merged pull request, leaves the brief open. An eval issue has no pull request of its own, so this isn't asked of it.
 - **Nothing is still going.** No pull request of the work is open, and no run on it is live.
 - **The planner's run didn't end badly.** The planner opens every task in one "Plan" run, and nothing on GitHub says that run finished. So the tool reads its own record of runs: if the brief's latest "Plan" run died, failed or reported trouble, a task may be missing and the brief stays open. A brief with no "Plan" run on record, such as one whose tasks a founder opened by hand, isn't held by this.
 - **Nobody waits on a founder.** The brief carries neither `agent-needs-human-input` nor `agent-rejection-proposed`, and no item of the work carries a question.
@@ -333,7 +309,7 @@ A founder steers the work by commenting on an issue or a pull request in GitHub.
 | Command | On | Does |
 | --- | --- | --- |
 | `/approve` | A brief that carries `agent-task` and not yet `agent-task-approved` | Adds `agent-task-approved`. Planning starts |
-| `/changes` | A task whose plan is written | Adds `agent-plan-changes-requested` and removes `agent-build-ready`. The planner revises the plan, reading the rest of the comment as the reason |
+| `/changes` | A task whose plan is written, or an eval issue | Adds `agent-plan-changes-requested` and removes `agent-build-ready`. The planner revises the plan or the eval, reading the rest of the comment as the reason |
 | `/approve` | A pull request that carries `agent-pr-signed-off` and `agent-pr-eval-passed` or `agent-pr-eval-skipped` | Adds `agent-pr-approved`. A founder then merges it |
 | `/changes` | A pull request in review, signed off or approved | Adds `agent-pr-changes-requested`, and takes `agent-pr-approved` off when it is there. The tool then takes every sign-off and the final eval's result off, the builder fixes it, reading the rest of the comment as the review, and both build reviewers look again |
 | `/reject` | An issue a role proposed for rejection | Closes it as not planned and takes `agent-rejection-proposed` off |

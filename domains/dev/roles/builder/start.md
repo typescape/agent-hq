@@ -13,7 +13,6 @@ Each routine in [`job.md`](job.md) is one entry on the vendor. This file is what
 | Build | The lead, when a task has `agent-build-ready` and no pull request, or a founder |
 | Fix | The lead, when a pull request has `agent-pr-changes-requested` |
 | Resolve threads | The lead, when both build reviewers have signed off a pull request and a review thread on it is still open |
-| Final eval | The lead, when a pull request has `agent-pr-signed-off` and no final eval yet. One at a time across the company |
 | Merge | Nothing, for now. A founder merges approved pull requests by hand |
 | Answer a question | The lead, when a comment on one of its pull requests mentions `@hq-dev-agent` |
 
