@@ -47,6 +47,12 @@ A skill lives with the role that owns it. A skill more than one role uses lives 
 | [autonomous-run](../../domains/dev/roles/builder/skills/autonomous-run/SKILL.md) | Driving a build to a checkable exit condition | pstack |
 | [fix-round](../../domains/dev/roles/builder/skills/fix-round/SKILL.md) | Fixing only what a review named | ours |
 
+## Evaluator
+
+| Skill | What it is for | Source |
+| --- | --- | --- |
+| [final-eval](../../domains/dev/roles/evaluator/skills/final-eval/SKILL.md) | Running an eval on staging and posting its results, case by case. The builder follows it too, for a pull request no eval issue covers | ours |
+
 ## Build reviewer
 
 | Skill | What it is for | Source |

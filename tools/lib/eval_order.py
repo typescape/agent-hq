@@ -17,6 +17,15 @@ quietly changing who waits for whom.
     - Evaluated together with: your-org/product-web#273
     - Merges after: your-org/product-api#571
     <!-- /eval-order -->
+
+The eval issue, which tools/eval/open.py writes, names its group in a block
+of the same fixed form, read with the same code. GROUP is that form: its
+lines name the tasks the eval covers and the tasks that merge before it runs.
+
+    <!-- eval-group: written by tools/eval/open.py. Change it with that tool, not by hand. -->
+    - Tasks: your-org/product-app#1103, your-org/product-web#273
+    - Runs after: your-org/product-api#571
+    <!-- /eval-group -->
 """
 import json
 import pathlib
@@ -33,24 +42,33 @@ SHORT = re.compile(r"([\w.-]+/[\w.-]+)#(\d+)")
 ROUTES = pathlib.Path(__file__).resolve().parent.parent / "lead" / "routes.json"
 START_MARK = re.compile(r"<!--\s*eval-order\b[^>]*-->")
 END_MARK = re.compile(r"<!--\s*/eval-order\s*-->")
+ORDER = {"start": START, "end": END, "heading": HEADING, "names": {WITH: "with", AFTER: "after"},
+         "start_mark": START_MARK, "end_mark": END_MARK, "none": {"with", "after"}}
+TASKS, RUNS_AFTER = "Tasks", "Runs after"
+GROUP = {"start": "<!-- eval-group: written by tools/eval/open.py. Change it with that tool, not by hand. -->", "end": "<!-- /eval-group -->",
+         "heading": None, "names": {TASKS: "tasks", RUNS_AFTER: "after"},
+         "start_mark": re.compile(r"<!--\s*eval-group\b[^>]*-->"), "end_mark": re.compile(r"<!--\s*/eval-group\s*-->"), "none": {"after"}}
 
 
-def section(together, after):
-    """Write the section for two lists of task names, owner/repo#number."""
+def section(together, after, form=ORDER):
+    """Write the section for two lists of task names, owner/repo#number. `form` is ORDER, a task's section, or GROUP, an eval issue's block."""
     def listed(refs):
         return ", ".join(refs) if refs else "none"
-    return "\n".join([START, HEADING, "", f"- {WITH}: {listed(together)}", f"- {AFTER}: {listed(after)}", END])
+    first, second = form["names"]
+    head = [form["heading"], ""] if form["heading"] else []
+    return "\n".join([form["start"]] + head + [f"- {first}: {listed(together)}", f"- {second}: {listed(after)}", form["end"]])
 
 
-def read(body):
-    """Read the section from a task's body.
+def read(body, form=ORDER):
+    """Read the section from a task's body, or the group block from an eval issue's body with `form` GROUP.
 
     Return None when the body has no section, {"with": [...], "after": [...]}
     when it has one in the fixed form, or {"unreadable": why} when it has one
-    that doesn't parse.
+    that doesn't parse. GROUP's keys are "tasks" and "after", and its list of
+    tasks can't be none.
     """
     body = (body or "").replace("\r\n", "\n")
-    starts, ends = START_MARK.findall(body), END_MARK.findall(body)
+    starts, ends = form["start_mark"].findall(body), form["end_mark"].findall(body)
     if not starts and not ends:
         return None
     if len(starts) != 1 or len(ends) != 1:
@@ -58,28 +76,30 @@ def read(body):
     inside = body.split(starts[0], 1)[1]
     if ends[0] not in inside:
         return {"unreadable": "the section's end marker comes before its start"}
-    lines = [line.strip() for line in inside.split(ends[0], 1)[0].splitlines() if line.strip() and line.strip() != HEADING]
+    lines = [line.strip() for line in inside.split(ends[0], 1)[0].splitlines() if line.strip() and line.strip() != form["heading"]]
     found = {}
     for line in lines:
         name, _, value = line.lstrip("-* ").partition(":")
-        key = {WITH: "with", AFTER: "after"}.get(name.strip())
+        key = form["names"].get(name.strip())
         if not key or key in found:
             return {"unreadable": f"it has a line the section doesn't allow: {line[:120]}"}
         value = value.strip()
-        refs = [] if value == "none" else [part.strip() for part in value.split(",")]
+        refs = [] if value == "none" and key in form["none"] else [part.strip() for part in value.split(",")]
         if not value or any(not REF.fullmatch(ref) for ref in refs):
-            return {"unreadable": f"its line \"{name.strip()}\" names something that isn't a task, such as owner/repo#12, or none: {value[:120]}"}
+            allowed = ", or none" if key in form["none"] else ""
+            return {"unreadable": f"its line \"{name.strip()}\" names something that isn't a task, such as owner/repo#12{allowed}: {value[:120]}"}
         found[key] = refs
-    if set(found) != {"with", "after"}:
-        return {"unreadable": f"it needs a line \"{WITH}\" and a line \"{AFTER}\""}
+    if set(found) != set(form["names"].values()):
+        first, second = form["names"]
+        return {"unreadable": f"it needs a line \"{first}\" and a line \"{second}\""}
     return found
 
 
-def put(body, together, after):
+def put(body, together, after, form=ORDER):
     """Return the body with its section set to these lists: the old section replaced where it was, or a new one added at the end."""
     body = (body or "").replace("\r\n", "\n").rstrip()
-    written = section(together, after)
-    starts, ends = list(START_MARK.finditer(body)), list(END_MARK.finditer(body))
+    written = section(together, after, form)
+    starts, ends = list(form["start_mark"].finditer(body)), list(form["end_mark"].finditer(body))
     if len(starts) == 1 and len(ends) == 1 and starts[0].start() < ends[0].start():
         return f"{body[:starts[0].start()]}{written}{body[ends[0].end():]}".rstrip() + "\n"
     if starts or ends:

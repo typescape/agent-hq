@@ -59,6 +59,11 @@ class Evidence(unittest.TestCase):
         self.assertEqual((base64.b64decode(sent["content"]), sent["branch"]), (b"\x89PNG picture one", "main"))
         self.assertEqual(sent["message"], "Evidence for your-org/product-web#88 from the builder")
 
+    def test_with_addresses_it_prints_each_stored_picture_s_address_alone_and_the_evaluator_may_store(self):
+        done = self.run_tool("post.py", "--pr", PR, "--by", "evaluator", "--addresses", str(self.root / "menu.png"))
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertEqual(done.stdout.splitlines(), ["https://github.com/your-org/agent-hq-evidence/blob/main/your-org-product-web/pr-88/evaluator/menu.png"])
+
     def test_a_recording_is_refused_with_how_to_show_it_and_nothing_is_stored(self):
         (self.root / "Fix shown.mp4").write_bytes(b"a recording")
         done = self.run_tool("post.py", "--pr", PR, "--by", "builder", "--commit", "4894bc07a8", str(self.root / "menu.png"), str(self.root / "Fix shown.mp4"))

@@ -11,8 +11,8 @@ Each routine in [`job.md`](job.md) is one entry on the vendor. This file is what
 | Routine | How it starts |
 | --- | --- |
 | Plan | The lead, when a brief has `agent-task-approved` and no task under it yet, or carries `agent-planning`, or a founder |
-| Revise the plan | The lead, when a task has `agent-plan-changes-requested`, which the builder also sets when it hands a plan back |
-| Answer a question | The lead, when a comment on a task mentions `@hq-agent` or `@hq-dev-agent` |
+| Revise the plan | The lead, when a task or an eval issue has `agent-plan-changes-requested`, which the builder also sets when it hands a plan back |
+| Answer a question | The lead, when a comment on a task or an eval issue mentions `@hq-agent` or `@hq-dev-agent` |
 
 ## Prompt
 

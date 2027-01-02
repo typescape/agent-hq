@@ -10,7 +10,7 @@ Each routine in [`job.md`](job.md) is one entry on the vendor. This file is what
 
 | Routine | How it starts |
 | --- | --- |
-| Plan review | The lead, when a task has `agent-plan-ready` and neither `agent-plan-changes-requested` nor `agent-build-ready` |
+| Plan review | The lead, when a task or an eval issue has `agent-plan-ready` and neither `agent-plan-changes-requested` nor `agent-build-ready` |
 | Judge candidates | Started by a founder, until arena candidates have a place that can trigger it |
 
 ## Prompt
